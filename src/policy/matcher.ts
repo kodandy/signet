@@ -179,7 +179,7 @@ function commandGlobToRegex(pattern: string): RegExp {
  * ポリシーに書かれたクレデンシャルの規則だけを返す。
  * そのまま添字で引くと constructor や __proto__ のような継承プロパティが規則として返る。
  */
-export function ownCredentialRule(scope: NonNullable<Scope["credentials"]>, credName: string) {
+function ownCredentialRule(scope: NonNullable<Scope["credentials"]>, credName: string) {
   return Object.prototype.hasOwnProperty.call(scope, credName) ? scope[credName] : undefined;
 }
 
