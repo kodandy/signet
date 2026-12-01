@@ -141,6 +141,12 @@ function validateCredentials(
   const result: Record<string, CredentialRule> = {};
 
   for (const [name, value] of Object.entries(obj)) {
+    // "__proto__" は result への代入がプロトタイプの差し替えになり、規則が黙って消える
+    if (name === "__proto__") {
+      throw new Error(
+        `Invalid signet config: 'scope.credentials.${name}' is not a usable credential name`,
+      );
+    }
     if (typeof value !== "object" || value === null) {
       throw new Error(
         `Invalid signet config: 'scope.credentials.${name}' must be an object`,

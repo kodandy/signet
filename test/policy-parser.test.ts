@@ -57,6 +57,25 @@ scope:
       - "npm publish *"
 `;
 
+describe("policy/parser: credential names", () => {
+  test("a credential named '__proto__' is rejected instead of dropped", () => {
+    const yml = `version: 1\nscope:\n  credentials:\n    api:\n      source: "env:API"\n    __proto__:\n      source: "env:SECRET"\n`;
+
+    const act = () => parsePolicy(yml);
+
+    expect(act).toThrow("'scope.credentials.__proto__' is not a usable credential name");
+  });
+
+  test("a credential named 'constructor' is kept as its own rule", () => {
+    const yml = `version: 1\nscope:\n  credentials:\n    constructor:\n      source: "env:CTOR"\n`;
+
+    const config = parsePolicy(yml);
+
+    expect(Object.keys(config.scope.credentials ?? {})).toEqual(["constructor"]);
+    expect(config.scope.credentials?.constructor).toEqual({ source: "env:CTOR" });
+  });
+});
+
 describe("policy/parser", () => {
   describe("parsePolicy", () => {
     test("parses the full signet.yml example from ARCHITECTURE.md", () => {

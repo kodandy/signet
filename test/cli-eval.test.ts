@@ -238,6 +238,21 @@ describe("signet eval: the signed token is the policy", () => {
     expect(entries.length).toBe(1);
     expect(entries[0].decision.reason).toBe("Invalid delegation token signature");
   });
+
+  test("a '__proto__' credential added to the token after signing is denied", () => {
+    setupAgent("bot", userKey, `version: 1\nscope:\n  credentials:\n    api:\n      source: "env:API"\n`);
+    const signed = readFileSync(TOKEN_PATH, "utf-8");
+    const edited = signed.replace('"credentials":{', '"credentials":{"__proto__":{"source":"env:ANYTHING"},');
+    writeFileSync(TOKEN_PATH, edited);
+
+    const { exitCode } = runSignet(`eval --type credential __proto__ --agent bot --token ${TOKEN_PATH}`);
+
+    const { entries } = readAudit();
+    expect(edited).not.toBe(signed);
+    expect(exitCode).toBe(1);
+    expect(entries.length).toBe(1);
+    expect(entries[0].decision.reason).toBe("Invalid delegation token signature");
+  });
 });
 
 describe("signet eval: context-bound tokens", () => {
