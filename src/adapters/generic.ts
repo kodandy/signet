@@ -11,6 +11,32 @@ import type { Scope } from "../policy/scope";
  *   2. PATHの先頭に~/.signet/bin/を追加
  *   3. ラッパーがsignet evalを通してから実コマンドを実行（判定は監査ログに残る）
  */
+/**
+ * The wrapper script needs these commands to run at all: its shebang resolves 'bash' on PATH,
+ * it calls 'signet', and signet runs on 'node'. A wrapper written for one of them would call
+ * itself without end, so none is generated.
+ */
+const WRAPPER_NEEDS = ["bash", "node", "signet"];
+
+function commandNames(scope: Scope): string[] {
+  const names: string[] = [];
+  // shell.deny + shell.ask で指定されたコマンドのベース名を抽出
+  for (const pattern of [...(scope.shell?.deny ?? []), ...(scope.shell?.ask ?? [])]) {
+    // パターンの最初のワード = コマンド名
+    const cmdName = pattern.split(" ")[0];
+    if (!cmdName || cmdName === "*") continue;
+    // コマンド名はファイル名とスクリプト本文に入る。パス区切りやシェルの特殊文字を含むものは生成しない
+    if (!/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(cmdName)) continue;
+    if (!names.includes(cmdName)) names.push(cmdName);
+  }
+  return names;
+}
+
+/** Commands named in shell.deny / shell.ask that get no wrapper because the wrapper needs them. */
+export function listUnwrappable(scope: Scope): string[] {
+  return commandNames(scope).filter((name) => WRAPPER_NEEDS.includes(name)).sort();
+}
+
 export function generateWrappers(
   scope: Scope,
   binDir: string,
@@ -21,24 +47,9 @@ export function generateWrappers(
 
   const wrappedCommands: string[] = [];
 
-  // shell.deny + shell.ask で指定されたコマンドのベース名を抽出
-  const commandPatterns = [
-    ...(scope.shell?.deny ?? []),
-    ...(scope.shell?.ask ?? []),
-  ];
-
-  for (const pattern of commandPatterns) {
-    // パターンの最初のワード = コマンド名
-    const cmdName = pattern.split(" ")[0];
-    if (!cmdName || cmdName === "*") continue;
-    // コマンド名はファイル名とスクリプト本文に入る。パス区切りやシェルの特殊文字を含むものは生成しない
-    if (!/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(cmdName)) continue;
-
-    const wrapperPath = join(binDir, cmdName);
-    if (wrappedCommands.includes(cmdName)) continue;
-
-    const script = generateWrapperScript(cmdName);
-    writeFileSync(wrapperPath, script, { mode: 0o755 });
+  for (const cmdName of commandNames(scope)) {
+    if (WRAPPER_NEEDS.includes(cmdName)) continue;
+    writeFileSync(join(binDir, cmdName), generateWrapperScript(cmdName), { mode: 0o755 });
     wrappedCommands.push(cmdName);
   }
 
@@ -50,31 +61,54 @@ function generateWrapperScript(cmdName: string): string {
 # signet wrapper for ${cmdName}
 # Intercepts command execution for policy checking
 
-# Look the real command up on PATH. This wrapper's own directory is skipped; entries are
-# compared as files (-ef), so a trailing slash or a symlinked spelling is still skipped.
-# PATH is split by hand because 'read' stops at a newline and would cut an entry short.
-# A signet wrapper found elsewhere (a copy of this file) is skipped too: running it would
-# evaluate and log the same command again, in a loop.
-SELF_DIR=$(cd "$(dirname "$0")" && pwd)
+# SIGNET_WRAPPER_EVAL is set only around the 'signet eval' call below. Finding it set here
+# means signet (or something it runs) called a wrapped command while evaluating: evaluating
+# again would never end, so the command is blocked.
+if [ -n "\${SIGNET_WRAPPER_EVAL:-}" ]; then
+  echo "signet: '${cmdName}' was called while signet was evaluating '$SIGNET_WRAPPER_EVAL', command blocked" >&2
+  exit 1
+fi
+
+# Look the real command up on PATH, using shell builtins only: an external helper could be
+# wrapped itself. This wrapper's own directory is skipped; entries are compared as files
+# (-ef), so a trailing slash or a symlinked spelling is still skipped. PATH is split by hand
+# because 'read' stops at a newline and would cut an entry short.
+# Only entries after this wrapper's own (last) place on PATH are used, so a chain of copies
+# moves forward through PATH and ends. A signet wrapper found there (a copy of this file) is
+# skipped: running it would evaluate and log the same command again.
+case "$0" in
+  */*) SELF_DIR="\${0%/*}" ;;
+  *) SELF_DIR="." ;;
+esac
+if [ -z "$SELF_DIR" ]; then
+  SELF_DIR="/"
+fi
 ORIGINAL=""
 REST="$PATH:"
 while [ -n "$REST" ]; do
   ENTRY="\${REST%%:*}"
   REST="\${REST#*:}"
-  if [ -z "$ENTRY" ] || [ "$ENTRY" -ef "$SELF_DIR" ]; then
+  if [ -z "$ENTRY" ]; then
+    continue
+  fi
+  if [ "$ENTRY" -ef "$SELF_DIR" ]; then
+    ORIGINAL=""
+    continue
+  fi
+  if [ -n "$ORIGINAL" ]; then
     continue
   fi
   CANDIDATE="$ENTRY/${cmdName}"
   if [ ! -f "$CANDIDATE" ] || [ ! -x "$CANDIDATE" ]; then
     continue
   fi
+  # The marker is on the second line. Reads are bounded so a large file is not read through.
   MARKER=""
-  { read -r _; read -r MARKER; } < "$CANDIDATE" 2>/dev/null
+  { IFS= read -r -n 256 _; IFS= read -r -n 64 MARKER; } 2>/dev/null < "$CANDIDATE"
   if [ "\${MARKER#"# signet wrapper for "}" != "$MARKER" ]; then
     continue
   fi
   ORIGINAL="$CANDIDATE"
-  break
 done
 
 if [ -z "$ORIGINAL" ]; then
@@ -100,7 +134,7 @@ if ! command -v signet &>/dev/null; then
   exit 1
 fi
 
-signet eval "$FULL_CMD" >/dev/null
+SIGNET_WRAPPER_EVAL="${cmdName}" signet eval "$FULL_CMD" >/dev/null
 EVAL_RESULT=$?
 if [ $EVAL_RESULT -ne 0 ]; then
   echo "signet: command blocked (exit $EVAL_RESULT): $FULL_CMD" >&2
