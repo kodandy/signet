@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, fstatSync, statSync, unlinkSync, constants } from "node:fs";
 import { join } from "node:path";
 import type { Scope } from "../policy/scope";
 
@@ -24,14 +24,62 @@ function wrapperNeeds(name: string): boolean {
   return WRAPPER_NEEDS.includes(name.toLowerCase());
 }
 
-/** True when the file is a script this adapter wrote: the marker is on its second line. */
-function isSignetWrapper(path: string): boolean {
+/** The marker is on the second line of a wrapper, well inside this many bytes. */
+const WRAPPER_HEAD_BYTES = 512;
+
+function errorCode(err: unknown): string {
+  return String((err as { code?: unknown }).code);
+}
+
+/**
+ * Whether the file is a script this adapter wrote: the marker is on its second line.
+ * "unknown" is a file that is there but cannot be read. Only the head of the file is read,
+ * and it is opened without blocking, so a large file or a FIFO costs nothing.
+ */
+function isSignetWrapper(path: string): "yes" | "no" | "unknown" {
+  let fd: number;
   try {
-    if (!statSync(path).isFile()) return false;
-    return readFileSync(path, "utf-8").split("\n", 2)[1]?.startsWith(WRAPPER_MARKER) ?? false;
-  } catch {
-    return false;
+    if (!statSync(path).isFile()) return "no";
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch (err) {
+    return errorCode(err) === "ENOENT" || errorCode(err) === "ENOTDIR" ? "no" : "unknown";
   }
+  try {
+    if (!fstatSync(fd).isFile()) return "no";
+    const head = Buffer.alloc(WRAPPER_HEAD_BYTES);
+    const length = readSync(fd, head, 0, WRAPPER_HEAD_BYTES, 0);
+    const second = head.toString("utf-8", 0, length).split("\n", 2)[1];
+    return second?.startsWith(WRAPPER_MARKER) ? "yes" : "no";
+  } catch {
+    return "unknown";
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * An earlier version wrote wrappers for the commands the wrapper needs. Left in place, such a
+ * wrapper is what the other wrappers' shebang or their 'signet' call resolves to, and they
+ * never finish. They are removed here; a file that cannot be read is left and reported, since
+ * it may be one of them.
+ */
+export function removeStaleWrappers(binDir: string): { removed: string[]; unchecked: string[] } {
+  const removed: string[] = [];
+  const unchecked: string[] = [];
+  for (const name of WRAPPER_NEEDS) {
+    const stale = join(binDir, name);
+    const found = isSignetWrapper(stale);
+    if (found === "unknown") unchecked.push(name);
+    if (found !== "yes") continue;
+    try {
+      unlinkSync(stale);
+      removed.push(name);
+    } catch (err) {
+      // Another 'adapt generic' running at the same time removed it first.
+      if (errorCode(err) !== "ENOENT") throw err;
+    }
+  }
+  return { removed, unchecked };
 }
 
 function commandNames(scope: Scope): string[] {
@@ -61,12 +109,7 @@ export function generateWrappers(
     mkdirSync(binDir, { recursive: true, mode: 0o700 });
   }
 
-  // An earlier version wrote wrappers for these names. Left in place, such a wrapper is what
-  // the other wrappers' shebang or their 'signet' call resolves to, and they never finish.
-  for (const name of WRAPPER_NEEDS) {
-    const stale = join(binDir, name);
-    if (isSignetWrapper(stale)) rmSync(stale);
-  }
+  removeStaleWrappers(binDir);
 
   const wrappedCommands: string[] = [];
 
@@ -140,7 +183,8 @@ done
 
 if [ -z "$ORIGINAL" ]; then
   if [ -n "$SELF_AFTER_ORIGINAL" ]; then
-    echo "signet: original '${cmdName}' not found: the wrapper directory '$SELF_DIR' is on PATH again after '$SELF_AFTER_ORIGINAL', and only entries after its last place are used" >&2
+    # %q: a directory name can hold control characters, which must not reach the terminal as they are.
+    printf "signet: original '${cmdName}' not found: the wrapper directory %q is on PATH again after %q, and only entries after its last place are used\\n" "$SELF_DIR" "$SELF_AFTER_ORIGINAL" >&2
   else
     echo "signet: original '${cmdName}' not found in PATH" >&2
   fi
@@ -148,12 +192,13 @@ if [ -z "$ORIGINAL" ]; then
 fi
 
 # Build the full command string for policy check. Arguments that are empty or hold only
-# whitespace are skipped so that they cannot add a space that moves the string past a deny
-# pattern.
+# ASCII whitespace are skipped so that they cannot add a space that moves the string past a
+# deny pattern. The characters are listed rather than named as [:space:], whose meaning
+# changes with the locale: every other character, visible or not, is kept as text.
 FULL_CMD="${cmdName}"
 for ARG in "$@"; do
   case "$ARG" in
-    *[![:space:]]*) FULL_CMD="$FULL_CMD $ARG" ;;
+    *[!$' \\t\\n\\r\\v\\f']*) FULL_CMD="$FULL_CMD $ARG" ;;
   esac
 done
 
