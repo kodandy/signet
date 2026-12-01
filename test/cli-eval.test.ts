@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execSync, spawnSync, exec } from "node:child_process";
@@ -10,7 +10,7 @@ import { generateKeyPair, saveKeyPair, encodeBase64, type KeyPair } from "../src
 import { createDelegation } from "../src/crypto/delegation";
 import { parsePolicy } from "../src/policy/parser";
 import { AuditLogger, type AuditEntry } from "../src/audit/logger";
-import { generateWrappers, listUnwrappable } from "../src/adapters/generic";
+import { generateWrappers, listUnwrappable, removeStaleWrappers } from "../src/adapters/generic";
 
 const TEST_DIR = join(tmpdir(), `signet-cli-eval-test-${Date.now()}`);
 const SIGNET_HOME = join(TEST_DIR, ".signet");
@@ -431,6 +431,21 @@ describe("generic wrapper (end to end)", () => {
     expect(readAudit().entries[0].request.target).toBe("fakecmd -rf x");
   });
 
+  test.each([
+    ["C", "　"],
+    ["en_US.UTF-8", "　"],
+    ["C", " "],
+    ["en_US.UTF-8", " "],
+    ["C", "​"],
+    ["en_US.UTF-8", "​"],
+  ])("under LC_ALL=%s an argument of %j is kept as text, the same in every locale", (locale, wide) => {
+    const path = setupWrapper(true);
+
+    runWrapped(path, [wide, "-rf", "x"], { LC_ALL: locale });
+
+    expect(readAudit().entries[0].request.target).toBe(`fakecmd ${wide} -rf x`);
+  });
+
   test("the command is blocked when signet is not on PATH", () => {
     const path = setupWrapper(false);
 
@@ -580,6 +595,19 @@ describe("generic wrapper (end to end)", () => {
     expect(readAudit().entries.length).toBe(0);
   }, 30000);
 
+  test("that message does not pass control characters in a directory name to the terminal", () => {
+    setupWrapper(true);
+    const escBin = join(TEST_DIR, "e\x1b[31msc", "bin");
+    generateWrappers(parsePolicy(WRAPPER_POLICY_YML).scope, escBin);
+    const path = `${escBin}:${shimDir}:${realDir}:${nodeBin}:/usr/bin:/bin:${escBin}`;
+
+    const { stderr, exitCode } = runWrappedBounded(path, ["hello"]);
+
+    expect(exitCode).toBe(127);
+    expect(stderr).toContain("is on PATH again after");
+    expect(stderr).not.toContain("\x1b");
+  }, 30000);
+
   test("a candidate with a very long second line is not read to the end", () => {
     setupWrapper(true);
     const bigDir = join(TEST_DIR, "big");
@@ -636,6 +664,74 @@ describe("generic wrapper generation: commands the wrapper needs", () => {
     generateWrappers(scope, binDir);
 
     expect(readdirSync(binDir).sort()).toEqual(["node", "rm"]);
+  });
+
+  test("the removed wrappers are reported", () => {
+    const binDir = join(TEST_DIR, "needed-report", "bin");
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(join(binDir, "bash"), `#!/usr/bin/env bash\n# signet wrapper for bash\nexit 0\n`, { mode: 0o755 });
+    writeFileSync(join(binDir, "node"), `#!/bin/sh\n# my own script\nexit 0\n`, { mode: 0o755 });
+
+    const result = removeStaleWrappers(binDir);
+
+    expect(result).toEqual({ removed: ["bash"], unchecked: [] });
+  });
+
+  test("a file that cannot be read is left in place and reported as unchecked", () => {
+    const binDir = join(TEST_DIR, "needed-unreadable", "bin");
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(join(binDir, "bash"), `#!/usr/bin/env bash\n# signet wrapper for bash\nexit 0\n`, { mode: 0o000 });
+
+    const result = removeStaleWrappers(binDir);
+
+    expect(result).toEqual({ removed: [], unchecked: ["bash"] });
+    expect(readdirSync(binDir)).toEqual(["bash"]);
+  });
+
+  test("a marker past the first 512 bytes is not looked for", () => {
+    const binDir = join(TEST_DIR, "needed-far", "bin");
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(join(binDir, "node"), `#!/bin/sh ${"x".repeat(600)}\n# signet wrapper for node\nexit 0\n`, { mode: 0o755 });
+
+    const result = removeStaleWrappers(binDir);
+
+    expect(result).toEqual({ removed: [], unchecked: [] });
+    expect(readdirSync(binDir)).toEqual(["node"]);
+  });
+
+  test("'adapt generic' names the wrappers it removed", () => {
+    const binDir = join(SIGNET_HOME, "bin");
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(join(binDir, "signet"), `#!/usr/bin/env bash\n# signet wrapper for signet\nexit 0\n`, { mode: 0o755 });
+
+    const { stdout, exitCode } = runSignet("adapt generic");
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("Removed wrappers left by an earlier version: signet");
+  });
+
+  test("'adapt generic' warns about a file it could not read", () => {
+    const binDir = join(SIGNET_HOME, "bin");
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(join(binDir, "node"), `#!/usr/bin/env bash\n# signet wrapper for node\nexit 0\n`, { mode: 0o000 });
+
+    const { stdout, exitCode } = runSignet("adapt generic");
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain(`Could not read ${join(binDir, "node")}`);
+  });
+
+  test("'adapt generic' ends with one line, not a stack trace, when the wrapper directory cannot be written", () => {
+    const binDir = join(SIGNET_HOME, "bin");
+    mkdirSync(binDir, { recursive: true });
+    chmodSync(binDir, 0o500);
+
+    const { stderr, exitCode } = runSignet("adapt generic");
+    chmodSync(binDir, 0o700);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain(`Error: cannot write wrappers in ${binDir}`);
+    expect(stderr).not.toContain("    at ");
   });
 
   test("the skipped commands are reported", () => {
