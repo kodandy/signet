@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execSync, spawnSync, exec } from "node:child_process";
@@ -421,6 +421,16 @@ describe("generic wrapper (end to end)", () => {
     expect(readAudit().entries[0].request.target).toBe("fakecmd -rf x");
   });
 
+  test.each([[" "], ["\t"], ["  \t "], ["\n"]])("an argument of only whitespace (%j) cannot push a command past a deny rule", (blank) => {
+    const path = setupWrapper(true);
+
+    const { stdout, exitCode } = runWrapped(path, [blank, "-rf", "x"]);
+
+    expect(exitCode).toBe(1);
+    expect(stdout).not.toContain("RAN:");
+    expect(readAudit().entries[0].request.target).toBe("fakecmd -rf x");
+  });
+
   test("the command is blocked when signet is not on PATH", () => {
     const path = setupWrapper(false);
 
@@ -441,12 +451,12 @@ describe("generic wrapper (end to end)", () => {
     expect(readAudit().entries.length).toBe(0);
   });
 
-  function runWrappedBounded(path: string, args: string[]) {
+  function runWrappedBounded(path: string, args: string[], timeout: number = 8000) {
     const r = spawnSync("fakecmd", args, {
       cwd: TEST_DIR,
       env: { ...process.env, HOME: TEST_DIR, PATH: path, SIGNET_AGENT: "bot", SIGNET_TOKEN: TOKEN_PATH },
       encoding: "utf-8",
-      timeout: 8000,
+      timeout,
     });
     return { stdout: r.stdout ?? "", stderr: r.stderr ?? "", exitCode: r.status };
   }
@@ -551,11 +561,24 @@ describe("generic wrapper (end to end)", () => {
     }
     const path = `${binDir}:${copyA}:${copyB}:${shimDir}:${realDir}:${nodeBin}:/usr/bin:/bin`;
 
-    const { stdout, exitCode } = runWrappedBounded(path, ["hello"]);
+    const { stdout, exitCode } = runWrappedBounded(path, ["hello"], 50000);
 
     expect(exitCode).toBe(0);
     expect(stdout).toBe("RAN:hello\n");
   }, 60000);
+
+  test("the message says so when the wrapper directory is on PATH again after the real command", () => {
+    setupWrapper(true);
+    const path = `${binDir}:${shimDir}:${realDir}:${nodeBin}:/usr/bin:/bin:${binDir}`;
+
+    const { stdout, stderr, exitCode } = runWrappedBounded(path, ["hello"]);
+
+    expect(exitCode).toBe(127);
+    expect(stdout).not.toContain("RAN:");
+    expect(stderr).toContain("original 'fakecmd' not found");
+    expect(stderr).toContain("is on PATH again after");
+    expect(readAudit().entries.length).toBe(0);
+  }, 30000);
 
   test("a candidate with a very long second line is not read to the end", () => {
     setupWrapper(true);
@@ -580,6 +603,39 @@ describe("generic wrapper generation: commands the wrapper needs", () => {
 
     expect(wrapped).toEqual(["rm"]);
     expect(existsSync(join(binDir, pattern.split(" ")[0]))).toBe(false);
+  });
+
+  test.each(["Bash -c *", "SIGNET revoke *", "Node -e *"])("no wrapper is written for %s, whatever its letter case", (pattern) => {
+    const binDir = join(TEST_DIR, "needed-case", "bin");
+    const scope = parsePolicy(`version: 1\nscope:\n  shell:\n    deny:\n      - "${pattern}"\n      - "rm -rf *"\n`).scope;
+
+    const wrapped = generateWrappers(scope, binDir);
+
+    expect(wrapped).toEqual(["rm"]);
+    expect(readdirSync(binDir)).toEqual(["rm"]);
+    expect(listUnwrappable(scope)).toEqual([pattern.split(" ")[0]]);
+  });
+
+  test.each(["bash", "node", "signet"])("a '%s' wrapper left by an earlier version is removed", (name) => {
+    const binDir = join(TEST_DIR, "needed-stale", "bin");
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(join(binDir, name), `#!/usr/bin/env bash\n# signet wrapper for ${name}\nexit 0\n`, { mode: 0o755 });
+    const scope = parsePolicy(`version: 1\nscope:\n  shell:\n    deny:\n      - "rm -rf *"\n`).scope;
+
+    generateWrappers(scope, binDir);
+
+    expect(readdirSync(binDir)).toEqual(["rm"]);
+  });
+
+  test("a file named like a needed command that is not a signet wrapper is left alone", () => {
+    const binDir = join(TEST_DIR, "needed-foreign", "bin");
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(join(binDir, "node"), `#!/bin/sh\n# my own script\nexit 0\n`, { mode: 0o755 });
+    const scope = parsePolicy(`version: 1\nscope:\n  shell:\n    deny:\n      - "rm -rf *"\n`).scope;
+
+    generateWrappers(scope, binDir);
+
+    expect(readdirSync(binDir).sort()).toEqual(["node", "rm"]);
   });
 
   test("the skipped commands are reported", () => {

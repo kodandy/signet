@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
+import { existsSync, writeFileSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Scope } from "../policy/scope";
 
@@ -17,6 +17,22 @@ import type { Scope } from "../policy/scope";
  * itself without end, so none is generated.
  */
 const WRAPPER_NEEDS = ["bash", "node", "signet"];
+const WRAPPER_MARKER = "# signet wrapper for ";
+
+/** Compared without letter case: on a case-insensitive filesystem 'Bash' is the file 'bash'. */
+function wrapperNeeds(name: string): boolean {
+  return WRAPPER_NEEDS.includes(name.toLowerCase());
+}
+
+/** True when the file is a script this adapter wrote: the marker is on its second line. */
+function isSignetWrapper(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    return readFileSync(path, "utf-8").split("\n", 2)[1]?.startsWith(WRAPPER_MARKER) ?? false;
+  } catch {
+    return false;
+  }
+}
 
 function commandNames(scope: Scope): string[] {
   const names: string[] = [];
@@ -34,7 +50,7 @@ function commandNames(scope: Scope): string[] {
 
 /** Commands named in shell.deny / shell.ask that get no wrapper because the wrapper needs them. */
 export function listUnwrappable(scope: Scope): string[] {
-  return commandNames(scope).filter((name) => WRAPPER_NEEDS.includes(name)).sort();
+  return commandNames(scope).filter(wrapperNeeds).sort();
 }
 
 export function generateWrappers(
@@ -45,10 +61,17 @@ export function generateWrappers(
     mkdirSync(binDir, { recursive: true, mode: 0o700 });
   }
 
+  // An earlier version wrote wrappers for these names. Left in place, such a wrapper is what
+  // the other wrappers' shebang or their 'signet' call resolves to, and they never finish.
+  for (const name of WRAPPER_NEEDS) {
+    const stale = join(binDir, name);
+    if (isSignetWrapper(stale)) rmSync(stale);
+  }
+
   const wrappedCommands: string[] = [];
 
   for (const cmdName of commandNames(scope)) {
-    if (WRAPPER_NEEDS.includes(cmdName)) continue;
+    if (wrapperNeeds(cmdName)) continue;
     writeFileSync(join(binDir, cmdName), generateWrapperScript(cmdName), { mode: 0o755 });
     wrappedCommands.push(cmdName);
   }
@@ -58,7 +81,7 @@ export function generateWrappers(
 
 function generateWrapperScript(cmdName: string): string {
   return `#!/usr/bin/env bash
-# signet wrapper for ${cmdName}
+${WRAPPER_MARKER}${cmdName}
 # Intercepts command execution for policy checking
 
 # SIGNET_WRAPPER_EVAL is set only around the 'signet eval' call below. Finding it set here
@@ -84,6 +107,7 @@ if [ -z "$SELF_DIR" ]; then
   SELF_DIR="/"
 fi
 ORIGINAL=""
+SELF_AFTER_ORIGINAL=""
 REST="$PATH:"
 while [ -n "$REST" ]; do
   ENTRY="\${REST%%:*}"
@@ -92,6 +116,9 @@ while [ -n "$REST" ]; do
     continue
   fi
   if [ "$ENTRY" -ef "$SELF_DIR" ]; then
+    if [ -n "$ORIGINAL" ]; then
+      SELF_AFTER_ORIGINAL="$ORIGINAL"
+    fi
     ORIGINAL=""
     continue
   fi
@@ -112,17 +139,22 @@ while [ -n "$REST" ]; do
 done
 
 if [ -z "$ORIGINAL" ]; then
-  echo "signet: original '${cmdName}' not found in PATH" >&2
+  if [ -n "$SELF_AFTER_ORIGINAL" ]; then
+    echo "signet: original '${cmdName}' not found: the wrapper directory '$SELF_DIR' is on PATH again after '$SELF_AFTER_ORIGINAL', and only entries after its last place are used" >&2
+  else
+    echo "signet: original '${cmdName}' not found in PATH" >&2
+  fi
   exit 127
 fi
 
-# Build the full command string for policy check. Empty arguments are skipped so that
-# they cannot add a space that moves the string past a deny pattern.
+# Build the full command string for policy check. Arguments that are empty or hold only
+# whitespace are skipped so that they cannot add a space that moves the string past a deny
+# pattern.
 FULL_CMD="${cmdName}"
 for ARG in "$@"; do
-  if [ -n "$ARG" ]; then
-    FULL_CMD="$FULL_CMD $ARG"
-  fi
+  case "$ARG" in
+    *[![:space:]]*) FULL_CMD="$FULL_CMD $ARG" ;;
+  esac
 done
 
 # Evaluate with signet. 'signet eval' signs the request, records the decision in the
