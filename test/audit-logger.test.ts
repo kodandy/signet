@@ -1,7 +1,9 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { exec } from "node:child_process";
+import { promisify } from "node:util";
 import { generateKeyPair, encodeBase64 } from "../src/crypto/keys";
 import { signActionRequest } from "../src/engine/evaluator";
 import type { ActionRequest, ActionDecision } from "../src/engine/evaluator";
@@ -233,6 +235,38 @@ describe("audit/logger", () => {
     });
   });
 
+  describe("switching to WAL", () => {
+    test.each(["SQLITE_BUSY", "SQLITE_BUSY_RECOVERY", "SQLITE_BUSY_SNAPSHOT"])("a %s from the switch is retried", (code) => {
+      const db = (logger as any).db;
+      let calls = 0;
+      db.pragma = () => {
+        calls++;
+        if (calls <= 2) throw Object.assign(new Error("database is locked"), { code });
+        return "wal";
+      };
+
+      (logger as any).enableWal();
+      delete db.pragma;
+
+      expect(calls).toBe(3);
+    });
+
+    test("an error that is not a busy one is thrown at once", () => {
+      const db = (logger as any).db;
+      let calls = 0;
+      db.pragma = () => {
+        calls++;
+        throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
+      };
+
+      const act = () => (logger as any).enableWal();
+
+      expect(act).toThrow("disk I/O error");
+      delete db.pragma;
+      expect(calls).toBe(1);
+    });
+  });
+
   describe("usage counter", () => {
     test("incrementUsage returns current count", () => {
       expect(logger.incrementUsage("test:key1")).toBe(1);
@@ -257,6 +291,73 @@ describe("audit/logger", () => {
 
       expect(logger.getUsageCount("key:a")).toBe(2);
       expect(logger.getUsageCount("key:b")).toBe(1);
+    });
+
+    test("consumeUsage counts a use while the key is under its limit", () => {
+      const first = logger.consumeUsage([{ key: "limit:a", max: 2 }]);
+      const second = logger.consumeUsage([{ key: "limit:a", max: 2 }]);
+
+      expect(first).toBeNull();
+      expect(second).toBeNull();
+      expect(logger.getUsageCount("limit:a")).toBe(2);
+    });
+
+    test("consumeUsage names the key at its limit and leaves the count unchanged", () => {
+      logger.consumeUsage([{ key: "limit:b", max: 1 }]);
+
+      const refused = logger.consumeUsage([{ key: "limit:b", max: 1 }]);
+
+      expect(refused).toBe("limit:b");
+      expect(logger.getUsageCount("limit:b")).toBe(1);
+    });
+
+    test("consumeUsage refuses a limit of zero without creating a count", () => {
+      const refused = logger.consumeUsage([{ key: "limit:zero", max: 0 }]);
+
+      expect(refused).toBe("limit:zero");
+      expect(logger.getUsageCount("limit:zero")).toBe(0);
+    });
+
+    test.each([
+      ["NaN", Number.NaN],
+      ["Infinity", Number.POSITIVE_INFINITY],
+      ["a fraction", 1.5],
+      ["a string", "abc" as unknown as number],
+    ])("consumeUsage refuses a limit that is %s without creating a count", (_label, max) => {
+      const refused = logger.consumeUsage([{ key: "limit:odd", max }]);
+
+      expect(refused).toBe("limit:odd");
+      expect(logger.getUsageCount("limit:odd")).toBe(0);
+    });
+
+    test.each([
+      ["2^53", 9007199254740992],
+      ["1e300", 1e300],
+    ])("consumeUsage refuses a limit past the safe integers (%s) without creating a count", (_label, max) => {
+      const refused = logger.consumeUsage([{ key: "limit:huge", max }]);
+
+      expect(refused).toBe("limit:huge");
+      expect(logger.getUsageCount("limit:huge")).toBe(0);
+    });
+
+    test("consumeUsage accepts the largest safe integer as a limit", () => {
+      const refused = logger.consumeUsage([{ key: "limit:largest", max: Number.MAX_SAFE_INTEGER }]);
+
+      expect(refused).toBeNull();
+      expect(logger.getUsageCount("limit:largest")).toBe(1);
+    });
+
+    test("consumeUsage counts nothing when any one key is at its limit", () => {
+      logger.consumeUsage([{ key: "limit:full", max: 1 }]);
+
+      const refused = logger.consumeUsage([
+        { key: "limit:open", max: 5 },
+        { key: "limit:full", max: 1 },
+      ]);
+
+      expect(refused).toBe("limit:full");
+      expect(logger.getUsageCount("limit:open")).toBe(0);
+      expect(logger.getUsageCount("limit:full")).toBe(1);
     });
   });
 
@@ -312,4 +413,31 @@ describe("audit/logger", () => {
       expect(result.entries_checked).toBe(50);
     });
   });
+});
+
+describe("audit/logger: first open from several processes", () => {
+  const raceDir = join(tmpdir(), `signet-audit-race-${Date.now()}`);
+
+  afterEach(() => {
+    rmSync(raceDir, { recursive: true, force: true });
+  });
+
+  test("every process opens a database that does not exist yet", async () => {
+    mkdirSync(raceDir, { recursive: true });
+    const script = join(raceDir, "open.ts");
+    writeFileSync(
+      script,
+      `import { AuditLogger } from ${JSON.stringify(join(process.cwd(), "src/audit/logger"))};\n` +
+        `for (const p of process.argv.slice(2)) new AuditLogger(p).close();\n`,
+    );
+    const dbPaths = Array.from({ length: 40 }, (_, i) => join(raceDir, `db-${i}`, "audit.db")).join(" ");
+    const run = () => promisify(exec)(`npx tsx ${script} ${dbPaths}`, { timeout: 90000 }).then(
+      () => "",
+      (err: { stderr?: string }) => err.stderr ?? "failed",
+    );
+
+    const errors = await Promise.all(Array.from({ length: 8 }, run));
+
+    expect(errors.filter((e) => e !== "")).toEqual([]);
+  }, 120000);
 });
