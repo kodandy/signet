@@ -20,7 +20,7 @@ import {
 import { AuditLogger } from "./audit/logger";
 import { activate, deactivate, getVaultState, type VaultState } from "./vault/manager";
 import { generateClaudeCodeSettings } from "./adapters/claude-code";
-import { generateWrappers, generatePathSetup } from "./adapters/generic";
+import { generateWrappers, generatePathSetup, listUnwrappable } from "./adapters/generic";
 import { generateCursorSettings } from "./adapters/cursor";
 
 const SIGNET_DIR = join(homedir(), ".signet");
@@ -928,6 +928,10 @@ adaptCmd
     const config = parsePolicyFile(configPath);
     const binDir = join(SIGNET_DIR, "bin");
     const wrapped = generateWrappers(config.scope, binDir);
+    const unwrappable = listUnwrappable(config.scope);
+    if (unwrappable.length > 0) {
+      console.log(`Not wrapped (the wrappers need these to run): ${unwrappable.join(", ")}`);
+    }
 
     if (wrapped.length === 0) {
       console.log("No shell rules to wrap.");

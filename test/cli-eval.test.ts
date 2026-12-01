@@ -10,7 +10,7 @@ import { generateKeyPair, saveKeyPair, encodeBase64, type KeyPair } from "../src
 import { createDelegation } from "../src/crypto/delegation";
 import { parsePolicy } from "../src/policy/parser";
 import { AuditLogger, type AuditEntry } from "../src/audit/logger";
-import { generateWrappers } from "../src/adapters/generic";
+import { generateWrappers, listUnwrappable } from "../src/adapters/generic";
 
 const TEST_DIR = join(tmpdir(), `signet-cli-eval-test-${Date.now()}`);
 const SIGNET_HOME = join(TEST_DIR, ".signet");
@@ -361,9 +361,9 @@ describe("generic wrapper (end to end)", () => {
   const shimDir = join(TEST_DIR, "shim");
   const nodeBin = dirname(execSync("command -v npx", { encoding: "utf-8" }).trim());
 
-  function setupWrapper(withSignet: boolean): string {
-    setupAgent("bot", userKey, WRAPPER_POLICY_YML);
-    generateWrappers(parsePolicy(WRAPPER_POLICY_YML).scope, binDir);
+  function setupWrapper(withSignet: boolean, policyYml: string = WRAPPER_POLICY_YML): string {
+    setupAgent("bot", userKey, policyYml);
+    generateWrappers(parsePolicy(policyYml).scope, binDir);
     mkdirSync(realDir, { recursive: true });
     writeFileSync(join(realDir, "fakecmd"), `#!/bin/sh\necho "RAN:$*"\n`, { mode: 0o755 });
     mkdirSync(shimDir, { recursive: true });
@@ -503,6 +503,92 @@ describe("generic wrapper (end to end)", () => {
     expect(stdout).toContain("RAN:hello");
     expect(readAudit().entries.length).toBe(1);
   }, 30000);
+
+  test("a wrapped 'dirname' does not make other wrappers call themselves", () => {
+    const path = setupWrapper(true, `${WRAPPER_POLICY_YML}      - "dirname --zero *"\n`);
+
+    const { stdout, exitCode } = runWrappedBounded(path, ["hello"]);
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("RAN:hello");
+    expect(readAudit().entries.length).toBe(1);
+  }, 30000);
+
+  test("a wrapped command called while signet evaluates is blocked instead of evaluated again", () => {
+    const path = setupWrapper(true);
+    writeFileSync(
+      join(shimDir, "signet"),
+      `#!/bin/sh\nfakecmd inner\nexec npx tsx ${join(process.cwd(), "src/index.ts")} "$@"\n`,
+      { mode: 0o755 },
+    );
+
+    const { stdout, stderr, exitCode } = runWrappedBounded(path, ["hello"]);
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe("RAN:hello\n");
+    expect(stderr).toContain("called while signet was evaluating");
+    expect(readAudit().entries.length).toBe(1);
+  }, 30000);
+
+  test("a wrapped command is blocked when the evaluation marker is already set", () => {
+    const path = setupWrapper(true);
+
+    const { stdout, exitCode } = runWrapped(path, ["hello"], { SIGNET_WRAPPER_EVAL: "other" });
+
+    expect(exitCode).toBe(1);
+    expect(stdout).not.toContain("RAN:");
+    expect(readAudit().entries.length).toBe(0);
+  });
+
+  test("two wrapper copies without the marker line do not hand the command back and forth", () => {
+    setupWrapper(true);
+    const unmarked = readFileSync(join(binDir, "fakecmd"), "utf-8").replace("# signet wrapper for fakecmd\n", "# edited\n");
+    const copyA = join(TEST_DIR, "copy-a");
+    const copyB = join(TEST_DIR, "copy-b");
+    for (const dir of [copyA, copyB]) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "fakecmd"), unmarked, { mode: 0o755 });
+    }
+    const path = `${binDir}:${copyA}:${copyB}:${shimDir}:${realDir}:${nodeBin}:/usr/bin:/bin`;
+
+    const { stdout, exitCode } = runWrappedBounded(path, ["hello"]);
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe("RAN:hello\n");
+  }, 60000);
+
+  test("a candidate with a very long second line is not read to the end", () => {
+    setupWrapper(true);
+    const bigDir = join(TEST_DIR, "big");
+    mkdirSync(bigDir, { recursive: true });
+    writeFileSync(join(bigDir, "fakecmd"), `#!/bin/sh\n# ${"x".repeat(4 * 1024 * 1024)}\necho "RAN:$*"\n`, { mode: 0o755 });
+    const path = `${binDir}:${shimDir}:${bigDir}:${nodeBin}:/usr/bin:/bin`;
+
+    const { stdout, exitCode } = runWrappedBounded(path, ["hello"]);
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("RAN:hello");
+  }, 30000);
+});
+
+describe("generic wrapper generation: commands the wrapper needs", () => {
+  test.each(["signet delegate *", "bash -c *", "node -e *"])("no wrapper is written for %s", (pattern) => {
+    const binDir = join(TEST_DIR, "needed", "bin");
+    const scope = parsePolicy(`version: 1\nscope:\n  shell:\n    deny:\n      - "${pattern}"\n      - "rm -rf *"\n`).scope;
+
+    const wrapped = generateWrappers(scope, binDir);
+
+    expect(wrapped).toEqual(["rm"]);
+    expect(existsSync(join(binDir, pattern.split(" ")[0]))).toBe(false);
+  });
+
+  test("the skipped commands are reported", () => {
+    const scope = parsePolicy(`version: 1\nscope:\n  shell:\n    deny:\n      - "bash -c *"\n    ask:\n      - "signet revoke *"\n      - "rm -rf *"\n`).scope;
+
+    const skipped = listUnwrappable(scope);
+
+    expect(skipped).toEqual(["bash", "signet"]);
+  });
 });
 
 describe("generic wrapper", () => {
