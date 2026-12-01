@@ -330,6 +330,16 @@ describe("audit/logger", () => {
       expect(logger.getUsageCount("limit:odd")).toBe(0);
     });
 
+    test.each([
+      ["2^53", 9007199254740992],
+      ["1e300", 1e300],
+    ])("consumeUsage refuses a limit past the safe integers (%s) without creating a count", (_label, max) => {
+      const refused = logger.consumeUsage([{ key: "limit:huge", max }]);
+
+      expect(refused).toBe("limit:huge");
+      expect(logger.getUsageCount("limit:huge")).toBe(0);
+    });
+
     test("consumeUsage counts nothing when any one key is at its limit", () => {
       logger.consumeUsage([{ key: "limit:full", max: 1 }]);
 
