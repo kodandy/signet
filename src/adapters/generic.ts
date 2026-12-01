@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, fstatSync, statSync, unlinkSync, constants } from "node:fs";
+import { existsSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, fstatSync, statSync, unlinkSync, renameSync, constants } from "node:fs";
 import { join } from "node:path";
 import type { Scope } from "../policy/scope";
 
@@ -115,11 +115,31 @@ export function generateWrappers(
 
   for (const cmdName of commandNames(scope)) {
     if (wrapperNeeds(cmdName)) continue;
-    writeFileSync(join(binDir, cmdName), generateWrapperScript(cmdName), { mode: 0o755 });
+    writeWrapper(join(binDir, cmdName), generateWrapperScript(cmdName));
     wrappedCommands.push(cmdName);
   }
 
   return wrappedCommands;
+}
+
+/**
+ * The script is written to a new file beside its place and renamed over it. Writing to the
+ * path itself would follow a symlink left there and overwrite its target; a rename replaces
+ * the link, and two runs at once each leave a whole file.
+ */
+function writeWrapper(path: string, script: string): void {
+  const draft = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(draft, script, { mode: 0o755, flag: "wx" });
+    renameSync(draft, path);
+  } catch (err) {
+    try {
+      unlinkSync(draft);
+    } catch {
+      // nothing was written, or it is already gone
+    }
+    throw err;
+  }
 }
 
 function generateWrapperScript(cmdName: string): string {
@@ -127,11 +147,22 @@ function generateWrapperScript(cmdName: string): string {
 ${WRAPPER_MARKER}${cmdName}
 # Intercepts command execution for policy checking
 
+# What is printed can come from an argument or a directory name. Control characters in it
+# (C0, DEL, and C1 in UTF-8) are replaced, so they cannot clear the screen or draw a line that
+# looks like signet's own. Matched as bytes, so the result is the same in every locale.
+signet_show() {
+  local LC_ALL=C
+  local S="$1"
+  S="\${S//[$'\\001'-$'\\037'$'\\177']/?}"
+  S="\${S//$'\\302'[$'\\200'-$'\\237']/?}"
+  printf '%s' "$S"
+}
+
 # SIGNET_WRAPPER_EVAL is set only around the 'signet eval' call below. Finding it set here
 # means signet (or something it runs) called a wrapped command while evaluating: evaluating
 # again would never end, so the command is blocked.
 if [ -n "\${SIGNET_WRAPPER_EVAL:-}" ]; then
-  echo "signet: '${cmdName}' was called while signet was evaluating '$SIGNET_WRAPPER_EVAL', command blocked" >&2
+  echo "signet: '${cmdName}' was called while signet was evaluating '$(signet_show "$SIGNET_WRAPPER_EVAL")', command blocked" >&2
   exit 1
 fi
 
@@ -183,40 +214,67 @@ done
 
 if [ -z "$ORIGINAL" ]; then
   if [ -n "$SELF_AFTER_ORIGINAL" ]; then
-    # %q: a directory name can hold control characters, which must not reach the terminal as they are.
-    printf "signet: original '${cmdName}' not found: the wrapper directory %q is on PATH again after %q, and only entries after its last place are used\\n" "$SELF_DIR" "$SELF_AFTER_ORIGINAL" >&2
+    echo "signet: original '${cmdName}' not found: the wrapper directory '$(signet_show "$SELF_DIR")' is on PATH again after '$(signet_show "$SELF_AFTER_ORIGINAL")', and only entries after its last place are used" >&2
   else
     echo "signet: original '${cmdName}' not found in PATH" >&2
   fi
   exit 127
 fi
 
-# Build the full command string for policy check. Arguments that are empty or hold only
-# ASCII whitespace are skipped so that they cannot add a space that moves the string past a
-# deny pattern. The characters are listed rather than named as [:space:], whose meaning
-# changes with the locale: every other character, visible or not, is kept as text.
-FULL_CMD="${cmdName}"
+# 'signet eval' signs the request, records the decision in the audit log, and exits 0 only
+# when the command is allowed. It needs SIGNET_AGENT and SIGNET_TOKEN; without them it exits 2.
+# Anything but 0 blocks the command, and so does a missing signet: a wrapper that cannot ask
+# must not run the command.
+if ! command -v signet &>/dev/null; then
+  echo "signet: signet not found in PATH, command blocked: $(signet_show "${cmdName} $*")" >&2
+  exit 1
+fi
+
+# The line that is evaluated is the command name and its arguments joined with single spaces.
+# A blank argument (empty, or only ASCII whitespace) can change which rules that line matches
+# without changing what the command does: left in, it separates the words of a deny pattern;
+# left out, it takes away what a trailing '*' needs. So the line is evaluated with every
+# choice of blank arguments left in or out, and the command runs only if each is allowed.
+# ASCII whitespace is listed rather than named as [:space:], whose meaning changes with the
+# locale: every other character, visible or not, is kept as text.
+MAX_BLANKS=3
+BLANKS=0
 for ARG in "$@"; do
   case "$ARG" in
-    *[!$' \\t\\n\\r\\v\\f']*) FULL_CMD="$FULL_CMD $ARG" ;;
+    *[!$' \\t\\n\\r\\v\\f']*) ;;
+    *) BLANKS=$((BLANKS + 1)) ;;
   esac
 done
-
-# Evaluate with signet. 'signet eval' signs the request, records the decision in the
-# audit log, and exits 0 only when the command is allowed. It needs SIGNET_AGENT and
-# SIGNET_TOKEN; without them it exits 2. Anything but 0 blocks the command, and so does
-# a missing signet: a wrapper that cannot ask must not run the command.
-if ! command -v signet &>/dev/null; then
-  echo "signet: signet not found in PATH, command blocked: $FULL_CMD" >&2
+if [ $BLANKS -gt $MAX_BLANKS ]; then
+  echo "signet: command blocked, more than $MAX_BLANKS blank arguments: $(signet_show "${cmdName} $*")" >&2
   exit 1
 fi
 
-SIGNET_WRAPPER_EVAL="${cmdName}" signet eval "$FULL_CMD" >/dev/null
-EVAL_RESULT=$?
-if [ $EVAL_RESULT -ne 0 ]; then
-  echo "signet: command blocked (exit $EVAL_RESULT): $FULL_CMD" >&2
-  exit 1
-fi
+# KEEP is a bit mask over the blank arguments; 0, evaluated first, leaves them all out.
+KEEP=0
+while [ $KEEP -lt $((1 << BLANKS)) ]; do
+  FULL_CMD="${cmdName}"
+  BIT=0
+  for ARG in "$@"; do
+    case "$ARG" in
+      *[!$' \\t\\n\\r\\v\\f']*) FULL_CMD="$FULL_CMD $ARG" ;;
+      *)
+        if [ $(((KEEP >> BIT) & 1)) -eq 1 ]; then
+          FULL_CMD="$FULL_CMD $ARG"
+        fi
+        BIT=$((BIT + 1))
+        ;;
+    esac
+  done
+
+  SIGNET_WRAPPER_EVAL="${cmdName}" signet eval "$FULL_CMD" >/dev/null
+  EVAL_RESULT=$?
+  if [ $EVAL_RESULT -ne 0 ]; then
+    echo "signet: command blocked (exit $EVAL_RESULT): $(signet_show "$FULL_CMD")" >&2
+    exit 1
+  fi
+  KEEP=$((KEEP + 1))
+done
 
 # Execute original command
 exec "$ORIGINAL" "$@"

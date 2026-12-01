@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, chmodSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, chmodSync, symlinkSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execSync, spawnSync, exec } from "node:child_process";
@@ -446,6 +446,75 @@ describe("generic wrapper (end to end)", () => {
     expect(readAudit().entries[0].request.target).toBe(`fakecmd ${wide} -rf x`);
   });
 
+  test.each([["\r"], ["\v"], ["\f"], [" \r\v\f\t\n"]])("an argument of only %j is ASCII whitespace too", (blank) => {
+    const path = setupWrapper(true);
+
+    const { stdout, exitCode } = runWrapped(path, [blank, "-rf", "x"]);
+
+    expect(exitCode).toBe(1);
+    expect(stdout).not.toContain("RAN:");
+    expect(readAudit().entries[0].request.target).toBe("fakecmd -rf x");
+  });
+
+  test.each([[" "], ["\t"], ["\v"], [""]])("a last argument of only whitespace (%j) cannot take a command out of a deny rule", (blank) => {
+    const path = setupWrapper(true);
+
+    const { stdout, exitCode } = runWrapped(path, ["-rf", blank]);
+
+    expect(exitCode).toBe(1);
+    expect(stdout).not.toContain("RAN:");
+  });
+
+  test("blank arguments on both sides cannot take a command out of a deny rule", () => {
+    const path = setupWrapper(true);
+
+    const { stdout, exitCode } = runWrapped(path, [" ", "-rf", "\t"]);
+
+    expect(exitCode).toBe(1);
+    expect(stdout).not.toContain("RAN:");
+  }, 30000);
+
+  test("a rule without a wildcard does not allow the command with a blank argument added", () => {
+    const path = setupWrapper(true, `version: 1\nscope:\n  shell:\n    allow:\n      - "fakecmd status"\n    deny:\n      - "fakecmd -rf *"\n`);
+
+    const { stdout, exitCode } = runWrapped(path, ["status", " "]);
+
+    expect(exitCode).toBe(1);
+    expect(stdout).not.toContain("RAN:");
+  });
+
+  test("a command with a blank argument runs when every reading of it is allowed", () => {
+    const path = setupWrapper(true);
+
+    const { stdout, exitCode } = runWrapped(path, ["hello", " "]);
+
+    const { entries } = readAudit();
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe("RAN:hello  \n");
+    // The audit log is read newest first: the line with the blank argument left out is evaluated first.
+    expect(entries.map((e) => e.request.target)).toEqual(["fakecmd hello  ", "fakecmd hello"]);
+  });
+
+  test("a command with more than three blank arguments is blocked without being evaluated", () => {
+    const path = setupWrapper(true);
+
+    const { stdout, stderr, exitCode } = runWrapped(path, ["hello", " ", "", "\t", " "]);
+
+    expect(exitCode).toBe(1);
+    expect(stdout).not.toContain("RAN:");
+    expect(stderr).toContain("more than 3 blank arguments");
+    expect(readAudit().entries.length).toBe(0);
+  });
+
+  test("the blocked message does not pass control characters in an argument to the terminal", () => {
+    const path = setupWrapper(true);
+
+    const { stderr, exitCode } = runWrapped(path, ["-rf", "\x1b[2J\x1b[31mFAKE\nsignet: command allowed", "\u009b2J"]);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toBe("signet: command blocked (exit 1): fakecmd -rf ?[2J?[31mFAKE?signet: command allowed ?2J\n");
+  });
+
   test("the command is blocked when signet is not on PATH", () => {
     const path = setupWrapper(false);
 
@@ -608,6 +677,20 @@ describe("generic wrapper (end to end)", () => {
     expect(stderr).not.toContain("\x1b");
   }, 30000);
 
+  test("that message does not pass control characters in the real command's directory either", () => {
+    setupWrapper(true);
+    const escReal = join(TEST_DIR, "re\x1b[31mal");
+    mkdirSync(escReal, { recursive: true });
+    writeFileSync(join(escReal, "fakecmd"), `#!/bin/sh\necho "RAN:$*"\n`, { mode: 0o755 });
+    const path = `${binDir}:${shimDir}:${escReal}:${nodeBin}:/usr/bin:/bin:${binDir}`;
+
+    const { stderr, exitCode } = runWrappedBounded(path, ["hello"]);
+
+    expect(exitCode).toBe(127);
+    expect(stderr).toContain("is on PATH again after");
+    expect(stderr).not.toContain("\x1b");
+  }, 30000);
+
   test("a candidate with a very long second line is not read to the end", () => {
     setupWrapper(true);
     const bigDir = join(TEST_DIR, "big");
@@ -732,6 +815,59 @@ describe("generic wrapper generation: commands the wrapper needs", () => {
     expect(exitCode).toBe(1);
     expect(stderr).toContain(`Error: cannot write wrappers in ${binDir}`);
     expect(stderr).not.toContain("    at ");
+  });
+
+  test("a wrapper is written in place of a symlink, not through it", () => {
+    const binDir = join(TEST_DIR, "needed-link", "bin");
+    mkdirSync(binDir, { recursive: true });
+    const victim = join(TEST_DIR, "needed-link", "victim.txt");
+    writeFileSync(victim, "keep me\n");
+    symlinkSync(victim, join(binDir, "rm"));
+    const scope = parsePolicy(`version: 1\nscope:\n  shell:\n    deny:\n      - "rm -rf *"\n`).scope;
+
+    generateWrappers(scope, binDir);
+
+    expect(readFileSync(victim, "utf-8")).toBe("keep me\n");
+    expect(lstatSync(join(binDir, "rm")).isSymbolicLink()).toBe(false);
+    expect(readdirSync(binDir)).toEqual(["rm"]);
+  });
+
+  test("a stale wrapper reached through a symlink is unlinked and its target is kept", () => {
+    const binDir = join(TEST_DIR, "needed-stale-link", "bin");
+    mkdirSync(binDir, { recursive: true });
+    const target = join(TEST_DIR, "needed-stale-link", "outside");
+    writeFileSync(target, `#!/usr/bin/env bash\n# signet wrapper for bash\nexit 0\n`);
+    symlinkSync(target, join(binDir, "bash"));
+
+    const result = removeStaleWrappers(binDir);
+
+    expect(result).toEqual({ removed: ["bash"], unchecked: [] });
+    expect(readdirSync(binDir)).toEqual([]);
+    expect(existsSync(target)).toBe(true);
+  });
+
+  test("a FIFO named like a needed command is left alone and does not block", () => {
+    const binDir = join(TEST_DIR, "needed-fifo", "bin");
+    mkdirSync(binDir, { recursive: true });
+    execSync(`mkfifo ${JSON.stringify(join(binDir, "node"))}`);
+
+    const result = removeStaleWrappers(binDir);
+
+    expect(result).toEqual({ removed: [], unchecked: [] });
+    expect(readdirSync(binDir)).toEqual(["node"]);
+  }, 5000);
+
+  test("'adapt generic' names the wrappers it removed even when writing the new ones fails", () => {
+    const binDir = join(SIGNET_HOME, "bin");
+    mkdirSync(join(binDir, "rm"), { recursive: true });
+    writeFileSync(join(binDir, "signet"), `#!/usr/bin/env bash\n# signet wrapper for signet\nexit 0\n`, { mode: 0o755 });
+
+    const { stdout, stderr, exitCode } = runSignet("adapt generic");
+
+    expect(exitCode).toBe(1);
+    expect(stdout).toContain("Removed wrappers left by an earlier version: signet");
+    expect(stderr).toContain(`Error: cannot write wrappers in ${binDir}`);
+    expect(readdirSync(binDir)).toEqual(["rm"]);
   });
 
   test("the skipped commands are reported", () => {
