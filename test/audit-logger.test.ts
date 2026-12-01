@@ -235,6 +235,38 @@ describe("audit/logger", () => {
     });
   });
 
+  describe("switching to WAL", () => {
+    test.each(["SQLITE_BUSY", "SQLITE_BUSY_RECOVERY", "SQLITE_BUSY_SNAPSHOT"])("a %s from the switch is retried", (code) => {
+      const db = (logger as any).db;
+      let calls = 0;
+      db.pragma = () => {
+        calls++;
+        if (calls <= 2) throw Object.assign(new Error("database is locked"), { code });
+        return "wal";
+      };
+
+      (logger as any).enableWal();
+      delete db.pragma;
+
+      expect(calls).toBe(3);
+    });
+
+    test("an error that is not a busy one is thrown at once", () => {
+      const db = (logger as any).db;
+      let calls = 0;
+      db.pragma = () => {
+        calls++;
+        throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
+      };
+
+      const act = () => (logger as any).enableWal();
+
+      expect(act).toThrow("disk I/O error");
+      delete db.pragma;
+      expect(calls).toBe(1);
+    });
+  });
+
   describe("usage counter", () => {
     test("incrementUsage returns current count", () => {
       expect(logger.incrementUsage("test:key1")).toBe(1);
