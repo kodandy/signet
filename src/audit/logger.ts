@@ -41,6 +41,8 @@ function computeChainHash(
   return createHash("sha256").update(payload).digest("hex");
 }
 
+const WAL_SWITCH_TIMEOUT_MS = 5000;
+
 /** consumeUsage がトランザクションを巻き戻すための内部シグナル */
 class UsageLimitReached extends Error {}
 
@@ -59,7 +61,7 @@ export class AuditLogger {
     if (isNew) {
       try { chmodSync(dbPath, 0o600); } catch { /* Windows等でchmodが効かない場合は無視 */ }
     }
-    this.db.pragma("journal_mode = WAL");
+    this.enableWal();
     this.db.pragma("foreign_keys = ON");
 
     this.db.exec(`
@@ -97,6 +99,24 @@ export class AuditLogger {
         used_at TEXT NOT NULL
       )
     `);
+  }
+
+  /**
+   * 新規DBを複数プロセスが同時に開くと、WALへの切り替えが SQLITE_BUSY で失敗する。
+   * この切り替えには busy timeout が効かないため、ここで待って再試行する。
+   */
+  private enableWal(): void {
+    const deadline = Date.now() + WAL_SWITCH_TIMEOUT_MS;
+    for (;;) {
+      try {
+        this.db.pragma("journal_mode = WAL");
+        return;
+      } catch (err) {
+        const busy = (err as { code?: string }).code === "SQLITE_BUSY";
+        if (!busy || Date.now() >= deadline) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      }
+    }
   }
 
   log(request: ActionRequest, decision: ActionDecision): AuditEntry {
