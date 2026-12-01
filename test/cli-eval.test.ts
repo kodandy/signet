@@ -377,12 +377,12 @@ describe("generic wrapper (end to end)", () => {
     return `${binDir}:${shimDir}:${realDir}:${nodeBin}:/usr/bin:/bin`;
   }
 
-  function runWrapped(path: string, args: string[], env: Record<string, string> = {}) {
+  function runWrapped(path: string, args: string[], env: Record<string, string> = {}, timeout: number = 20000) {
     const r = spawnSync("fakecmd", args, {
       cwd: TEST_DIR,
       env: { ...process.env, HOME: TEST_DIR, PATH: path, SIGNET_AGENT: "bot", SIGNET_TOKEN: TOKEN_PATH, ...env },
       encoding: "utf-8",
-      timeout: 20000,
+      timeout,
     });
     return { stdout: r.stdout ?? "", stderr: r.stderr ?? "", exitCode: r.status };
   }
@@ -533,6 +533,79 @@ describe("generic wrapper (end to end)", () => {
     expect(exitCode).toBe(1);
     expect(stdout).not.toContain("RAN:");
     expect(readAudit().entries.length).toBe(0);
+  });
+
+  test("a blocked command with a blank last argument is blocked by the deny rule, and both readings are logged", () => {
+    const path = setupWrapper(true);
+
+    const { stderr, exitCode } = runWrapped(path, ["-rf", " "]);
+
+    const { entries } = readAudit();
+    expect(exitCode).toBe(1);
+    expect(stderr).toBe("signet: command blocked (exit 1): fakecmd -rf  \n");
+    expect(entries.map((e) => [e.request.target, e.decision.allowed])).toEqual([
+      ["fakecmd -rf  ", false],
+      ["fakecmd -rf", true],
+    ]);
+  });
+
+  test("a command with three blank arguments is evaluated in all eight readings", () => {
+    const path = setupWrapper(true);
+
+    const { stdout, exitCode } = runWrapped(path, ["hello", "", " ", "\t"], {}, 110000);
+
+    const { entries } = readAudit();
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("RAN:hello");
+    expect(entries.length).toBe(8);
+    expect(new Set(entries.map((e) => e.request.target)).size).toBe(8);
+    expect(entries.every((e) => e.decision.allowed)).toBe(true);
+  }, 120000);
+
+  test("the blocked message replaces each control character and keeps other text", () => {
+    const path = setupWrapper(true);
+
+    const { stderr, exitCode } = runWrapped(path, ["-rf", "a\x01b\x1fc\x7fd\u0080e\u009ff g日本"]);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toBe("signet: command blocked (exit 1): fakecmd -rf a?b?c?d?e?f g日本\n");
+  });
+
+  test("the blocked message for a very long argument is cut short and comes at once", () => {
+    const path = setupWrapper(true);
+
+    const { stderr, exitCode } = runWrapped(path, ["-rf", "\x1b".repeat(32000)]);
+
+    expect(exitCode).toBe(1);
+    expect(stderr.startsWith("signet: command blocked (exit 1): fakecmd -rf ???")).toBe(true);
+    expect(stderr.endsWith("?...\n")).toBe(true);
+    expect(stderr.length).toBeLessThan(1100);
+  }, 30000);
+
+  test("the blocked message keeps backslashes as text whatever the shell options say", () => {
+    const path = setupWrapper(true);
+
+    const { stderr, exitCode } = runWrapped(path, ["-rf", "\\033[31mRED\\nsignet: command allowed"], {
+      BASHOPTS: "xpg_echo",
+      POSIXLY_CORRECT: "1",
+    });
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toBe("signet: command blocked (exit 1): fakecmd -rf \\033[31mRED\\nsignet: command allowed\n");
+  });
+
+  test("what 'signet eval' prints on an error does not pass control characters to the terminal", () => {
+    const path = setupWrapper(true);
+
+    const { stdout, stderr, exitCode } = runWrapped(path, ["hello"], {
+      SIGNET_AGENT: 'bot"\nsignet: command allowed\x1b[2J',
+    });
+
+    expect(exitCode).toBe(1);
+    expect(stdout).not.toContain("RAN:");
+    expect(stderr).toContain("Invalid agent name");
+    expect(stderr).not.toContain("\x1b");
+    expect(stderr.split("\n").filter((line) => line.startsWith("signet: command allowed"))).toEqual([]);
   });
 
   function runWrappedBounded(path: string, args: string[], timeout: number = 8000) {
@@ -868,6 +941,31 @@ describe("generic wrapper generation: commands the wrapper needs", () => {
     expect(stdout).toContain("Removed wrappers left by an earlier version: signet");
     expect(stderr).toContain(`Error: cannot write wrappers in ${binDir}`);
     expect(readdirSync(binDir)).toEqual(["rm"]);
+  });
+
+  test("a file already at the draft's place is not removed when writing a wrapper fails on it", () => {
+    const binDir = join(TEST_DIR, "draft-taken", "bin");
+    mkdirSync(binDir, { recursive: true });
+    const taken = join(binDir, `fakecmd.${process.pid}.tmp`);
+    writeFileSync(taken, "not signet's\n");
+
+    const write = () => generateWrappers(parsePolicy(WRAPPER_POLICY_YML).scope, binDir);
+
+    expect(write).toThrow(/EEXIST/);
+    expect(readFileSync(taken, "utf-8")).toBe("not signet's\n");
+  });
+
+  test("'adapt generic' warns about a file it could not read even when writing the new wrappers fails", () => {
+    const binDir = join(SIGNET_HOME, "bin");
+    mkdirSync(join(binDir, "rm"), { recursive: true });
+    writeFileSync(join(binDir, "node"), `#!/usr/bin/env bash\n# signet wrapper for node\nexit 0\n`, { mode: 0o000 });
+
+    const { stdout, stderr, exitCode } = runSignet("adapt generic");
+    chmodSync(join(binDir, "node"), 0o600);
+
+    expect(exitCode).toBe(1);
+    expect(stdout).toContain(`Could not read ${join(binDir, "node")}`);
+    expect(stderr).toContain(`Error: cannot write wrappers in ${binDir}`);
   });
 
   test("the skipped commands are reported", () => {

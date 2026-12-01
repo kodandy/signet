@@ -129,14 +129,15 @@ export function generateWrappers(
  */
 function writeWrapper(path: string, script: string): void {
   const draft = `${path}.${process.pid}.tmp`;
+  // "wx" fails on a file that is already there; that file is someone else's and is left alone.
+  writeFileSync(draft, script, { mode: 0o755, flag: "wx" });
   try {
-    writeFileSync(draft, script, { mode: 0o755, flag: "wx" });
     renameSync(draft, path);
   } catch (err) {
     try {
       unlinkSync(draft);
     } catch {
-      // nothing was written, or it is already gone
+      // already gone
     }
     throw err;
   }
@@ -147,22 +148,40 @@ function generateWrapperScript(cmdName: string): string {
 ${WRAPPER_MARKER}${cmdName}
 # Intercepts command execution for policy checking
 
-# What is printed can come from an argument or a directory name. Control characters in it
-# (C0, DEL, and C1 in UTF-8) are replaced, so they cannot clear the screen or draw a line that
-# looks like signet's own. Matched as bytes, so the result is the same in every locale.
+# What is printed can come from an argument, a directory name or 'signet eval'. Control
+# characters in it (C0, DEL, and C1 in UTF-8) are replaced, so they cannot clear the screen or
+# draw a line that looks like signet's own. Only the first 1000 bytes are shown. The text is
+# read a byte at a time: a pattern substitution over a long string takes minutes in bash 3.2.
 signet_show() {
   local LC_ALL=C
-  local S="$1"
-  S="\${S//[$'\\001'-$'\\037'$'\\177']/?}"
-  S="\${S//$'\\302'[$'\\200'-$'\\237']/?}"
-  printf '%s' "$S"
+  local S="$1" OUT="" C="" I=0 CUT=""
+  if [ \${#S} -gt 1000 ]; then
+    S="\${S:0:1000}"
+    CUT="..."
+  fi
+  while [ $I -lt \${#S} ]; do
+    C="\${S:$I:1}"
+    case "$C" in
+      [$'\\001'-$'\\037'$'\\177']) C="?" ;;
+    esac
+    OUT="$OUT$C"
+    I=$((I + 1))
+  done
+  OUT="\${OUT//$'\\302'[$'\\200'-$'\\237']/?}"
+  printf '%s%s' "$OUT" "$CUT"
+}
+
+# Messages go out with printf: 'echo' reads backslash escapes when the caller sets xpg_echo
+# or POSIXLY_CORRECT, and would turn text back into control characters.
+signet_say() {
+  printf '%s\\n' "$1" >&2
 }
 
 # SIGNET_WRAPPER_EVAL is set only around the 'signet eval' call below. Finding it set here
 # means signet (or something it runs) called a wrapped command while evaluating: evaluating
 # again would never end, so the command is blocked.
 if [ -n "\${SIGNET_WRAPPER_EVAL:-}" ]; then
-  echo "signet: '${cmdName}' was called while signet was evaluating '$(signet_show "$SIGNET_WRAPPER_EVAL")', command blocked" >&2
+  signet_say "signet: '${cmdName}' was called while signet was evaluating '$(signet_show "$SIGNET_WRAPPER_EVAL")', command blocked"
   exit 1
 fi
 
@@ -214,9 +233,9 @@ done
 
 if [ -z "$ORIGINAL" ]; then
   if [ -n "$SELF_AFTER_ORIGINAL" ]; then
-    echo "signet: original '${cmdName}' not found: the wrapper directory '$(signet_show "$SELF_DIR")' is on PATH again after '$(signet_show "$SELF_AFTER_ORIGINAL")', and only entries after its last place are used" >&2
+    signet_say "signet: original '${cmdName}' not found: the wrapper directory '$(signet_show "$SELF_DIR")' is on PATH again after '$(signet_show "$SELF_AFTER_ORIGINAL")', and only entries after its last place are used"
   else
-    echo "signet: original '${cmdName}' not found in PATH" >&2
+    signet_say "signet: original '${cmdName}' not found in PATH"
   fi
   exit 127
 fi
@@ -226,7 +245,7 @@ fi
 # Anything but 0 blocks the command, and so does a missing signet: a wrapper that cannot ask
 # must not run the command.
 if ! command -v signet &>/dev/null; then
-  echo "signet: signet not found in PATH, command blocked: $(signet_show "${cmdName} $*")" >&2
+  signet_say "signet: signet not found in PATH, command blocked: $(signet_show "${cmdName} $*")"
   exit 1
 fi
 
@@ -246,7 +265,7 @@ for ARG in "$@"; do
   esac
 done
 if [ $BLANKS -gt $MAX_BLANKS ]; then
-  echo "signet: command blocked, more than $MAX_BLANKS blank arguments: $(signet_show "${cmdName} $*")" >&2
+  signet_say "signet: command blocked, more than $MAX_BLANKS blank arguments: $(signet_show "${cmdName} $*")"
   exit 1
 fi
 
@@ -267,10 +286,13 @@ while [ $KEEP -lt $((1 << BLANKS)) ]; do
     esac
   done
 
-  SIGNET_WRAPPER_EVAL="${cmdName}" signet eval "$FULL_CMD" >/dev/null
+  EVAL_ERR=$(SIGNET_WRAPPER_EVAL="${cmdName}" signet eval "$FULL_CMD" 2>&1 >/dev/null)
   EVAL_RESULT=$?
+  if [ -n "$EVAL_ERR" ]; then
+    signet_say "$(signet_show "$EVAL_ERR")"
+  fi
   if [ $EVAL_RESULT -ne 0 ]; then
-    echo "signet: command blocked (exit $EVAL_RESULT): $(signet_show "$FULL_CMD")" >&2
+    signet_say "signet: command blocked (exit $EVAL_RESULT): $(signet_show "$FULL_CMD")"
     exit 1
   fi
   KEEP=$((KEEP + 1))

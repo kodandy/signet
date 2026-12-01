@@ -933,10 +933,10 @@ adaptCmd
       if (stale.removed.length > 0) {
         console.log(`Removed wrappers left by an earlier version: ${stale.removed.join(", ")}`);
       }
-      wrapped = generateWrappers(config.scope, binDir);
       for (const name of stale.unchecked) {
         console.log(`Could not read ${join(binDir, name)}: if it is a signet wrapper from an earlier version, remove it by hand, or the other wrappers will not finish.`);
       }
+      wrapped = generateWrappers(config.scope, binDir);
     } catch (err) {
       const code = (err as { code?: unknown }).code;
       if (typeof code !== "string") throw err;
