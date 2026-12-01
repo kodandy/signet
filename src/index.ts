@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-import { generateKeyPair, saveKeyPair, loadKeyPair, encodeBase64, decodeBase64 } from "./crypto/keys";
+import { generateKeyPair, saveKeyPair, loadKeyPair, encodeBase64, decodeBase64, isCanonicalSignature } from "./crypto/keys";
 import { createDelegation, type DelegationToken } from "./crypto/delegation";
 import { evaluate, signActionRequest, type ActionRequest, type ActionDecision } from "./engine/evaluator";
 import { parsePolicyFile } from "./policy/parser";
@@ -703,10 +703,25 @@ program
   .description("Revoke a delegation token (Example: signet revoke <base64-signature> --reason 'compromised')")
   .option("--reason <reason>", "Reason for revocation")
   .action((tokenSig: string, opts) => {
+    // 失効はトークンの signature 文字列のハッシュで引かれる。空白や padding の欠けた入力を
+    // そのままハッシュすると、どのトークンにも当たらない失効が黙って登録される。
+    const isHash = /^[a-f0-9]{64}$/.test(tokenSig);
+    let isSignature = false;
+    try {
+      isSignature = isCanonicalSignature(tokenSig);
+    } catch {
+      isSignature = false;
+    }
+    if (!isHash && !isSignature) {
+      console.error("Error: the argument is not a token signature.");
+      console.error("  Pass the 'signature' value from the token file exactly as written, or its 64-digit SHA-256 hash (lower-case hex).");
+      process.exit(1);
+    }
+
     const logger = new AuditLogger();
 
     // signature → SHA-256 hash（既にhex形式の場合はそのまま使用）
-    const tokenHash = /^[a-f0-9]{64}$/.test(tokenSig)
+    const tokenHash = isHash
       ? tokenSig
       : createHash("sha256").update(tokenSig).digest("hex");
 
