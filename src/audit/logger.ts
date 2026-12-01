@@ -106,14 +106,16 @@ export class AuditLogger {
    * この切り替えには busy timeout が効かないため、ここで待って再試行する。
    */
   private enableWal(): void {
-    const deadline = Date.now() + WAL_SWITCH_TIMEOUT_MS;
+    // 壁時計は巻き戻ることがあるため、期限は単調時計で測る
+    const deadline = performance.now() + WAL_SWITCH_TIMEOUT_MS;
     for (;;) {
       try {
         this.db.pragma("journal_mode = WAL");
         return;
       } catch (err) {
-        const busy = (err as { code?: string }).code === "SQLITE_BUSY";
-        if (!busy || Date.now() >= deadline) throw err;
+        // SQLITE_BUSY_RECOVERY などの拡張コードも同じく一時的な競合
+        const busy = String((err as { code?: unknown }).code).startsWith("SQLITE_BUSY");
+        if (!busy || performance.now() >= deadline) throw err;
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
       }
     }

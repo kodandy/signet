@@ -211,6 +211,22 @@ describe("policy/parser: credential max_uses", () => {
     expect(act).toThrow("'scope.credentials.api.max_uses' must be a positive integer");
   });
 
+  test.each(["1e300", "9007199254740993", "9007199254740992"])("max_uses %s, too large to count exactly, is rejected", (value) => {
+    const yml = `version: 1\nscope:\n  credentials:\n    api:\n      source: "env:API"\n      max_uses: ${value}\n`;
+
+    const act = () => parsePolicy(yml);
+
+    expect(act).toThrow("'scope.credentials.api.max_uses' must be a positive integer");
+  });
+
+  test("the largest exactly countable max_uses is kept", () => {
+    const yml = `version: 1\nscope:\n  credentials:\n    api:\n      source: "env:API"\n      max_uses: 9007199254740991\n`;
+
+    const config = parsePolicy(yml);
+
+    expect(config.scope.credentials?.api.max_uses).toBe(9007199254740991);
+  });
+
   test("a positive integer max_uses is kept", () => {
     const yml = `version: 1\nscope:\n  credentials:\n    api:\n      source: "env:API"\n      max_uses: 3\n`;
 
