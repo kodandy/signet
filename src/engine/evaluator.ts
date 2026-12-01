@@ -7,6 +7,7 @@ import {
   matchNetwork,
   matchShell,
   matchCredential,
+  ownCredentialRule,
   type MatchResult,
 } from "../policy/matcher";
 import { canonicalize } from "../util/canonical";
@@ -211,7 +212,7 @@ export async function evaluate(
   if (matchResult === "allow") {
     // credential max_uses チェック
     if (request.action === "use_credential" && opts?.auditLogger && scope.credentials) {
-      const credRule = scope.credentials[request.target];
+      const credRule = ownCredentialRule(scope.credentials, request.target);
       if (credRule?.max_uses !== undefined) {
         const credKey = `credential:${request.target}`;
         const currentCount = opts.auditLogger.getUsageCount(credKey);
@@ -242,7 +243,7 @@ export async function evaluate(
     if (opts?.onAsk) {
       // credential max_uses チェック（ask判定のクレデンシャルにも適用）
       if (request.action === "use_credential" && opts?.auditLogger && scope.credentials) {
-        const credRule = scope.credentials[request.target];
+        const credRule = ownCredentialRule(scope.credentials, request.target);
         if (credRule?.max_uses !== undefined) {
           const credKey = `credential:${request.target}`;
           const currentCount = opts.auditLogger.getUsageCount(credKey);
@@ -257,7 +258,7 @@ export async function evaluate(
         // 承認時に使用カウントをインクリメント
         if (opts.auditLogger) {
           if (request.action === "use_credential" && scope.credentials) {
-            const credRule = scope.credentials[request.target];
+            const credRule = ownCredentialRule(scope.credentials, request.target);
             if (credRule?.max_uses !== undefined) {
               opts.auditLogger.incrementUsage(`credential:${request.target}`);
             }
