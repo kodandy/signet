@@ -340,6 +340,13 @@ describe("audit/logger", () => {
       expect(logger.getUsageCount("limit:huge")).toBe(0);
     });
 
+    test("consumeUsage accepts the largest safe integer as a limit", () => {
+      const refused = logger.consumeUsage([{ key: "limit:largest", max: Number.MAX_SAFE_INTEGER }]);
+
+      expect(refused).toBeNull();
+      expect(logger.getUsageCount("limit:largest")).toBe(1);
+    });
+
     test("consumeUsage counts nothing when any one key is at its limit", () => {
       logger.consumeUsage([{ key: "limit:full", max: 1 }]);
 
