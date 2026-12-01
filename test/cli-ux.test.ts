@@ -117,6 +117,31 @@ describe("signet delegate", () => {
     expect(exitCode).not.toBe(0);
     expect(stderr).toContain("Invalid duration");
   });
+
+  test.each(["0", "abc", "1.5", "-1", "3x"])("rejects --max-uses %s", (value) => {
+    mkdirSync(SIGNET_HOME, { recursive: true, mode: 0o700 });
+    saveKeyPair(generateKeyPair(), join(SIGNET_HOME, "user.key"));
+    writeFileSync(join(TEST_DIR, "signet.yml"), `version: 1\nscope:\n  shell:\n    allow:\n      - "echo *"\n`);
+    const agentPubB64 = encodeBase64(generateKeyPair().publicKey);
+
+    const { stdout, stderr, exitCode } = runSignet(`delegate ${agentPubB64} --max-uses=${value}`);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("--max-uses must be a positive integer");
+    expect(stdout).toBe("");
+  });
+
+  test("--max-uses 2 is written into the token", () => {
+    mkdirSync(SIGNET_HOME, { recursive: true, mode: 0o700 });
+    saveKeyPair(generateKeyPair(), join(SIGNET_HOME, "user.key"));
+    writeFileSync(join(TEST_DIR, "signet.yml"), `version: 1\nscope:\n  shell:\n    allow:\n      - "echo *"\n`);
+    const agentPubB64 = encodeBase64(generateKeyPair().publicKey);
+
+    const { stdout, exitCode } = runSignet(`delegate ${agentPubB64} --max-uses=2`);
+
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(stdout.trim()).max_uses).toBe(2);
+  });
 });
 
 // ─── signet check (expanded) ───

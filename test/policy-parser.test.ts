@@ -201,3 +201,21 @@ scope:
     });
   });
 });
+
+describe("policy/parser: credential max_uses", () => {
+  test.each(["2.5", ".inf", ".nan", "-1", "0"])("max_uses %s is rejected", (value) => {
+    const yml = `version: 1\nscope:\n  credentials:\n    api:\n      source: "env:API"\n      max_uses: ${value}\n`;
+
+    const act = () => parsePolicy(yml);
+
+    expect(act).toThrow("'scope.credentials.api.max_uses' must be a positive integer");
+  });
+
+  test("a positive integer max_uses is kept", () => {
+    const yml = `version: 1\nscope:\n  credentials:\n    api:\n      source: "env:API"\n      max_uses: 3\n`;
+
+    const config = parsePolicy(yml);
+
+    expect(config.scope.credentials?.api.max_uses).toBe(3);
+  });
+});

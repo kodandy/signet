@@ -492,13 +492,23 @@ program
       process.exit(1);
     }
 
+    // "0" や "abc" を無制限として通さない: 指定されたら正の整数だけを受け付ける
+    let maxUses: number | undefined;
+    if (opts.maxUses !== undefined) {
+      if (!/^[1-9][0-9]*$/.test(opts.maxUses) || !Number.isSafeInteger(Number(opts.maxUses))) {
+        console.error(`Error: --max-uses must be a positive integer, got "${opts.maxUses}".`);
+        process.exit(1);
+      }
+      maxUses = Number(opts.maxUses);
+    }
+
     const userKey = loadKeyPair(userKeyPath);
     const config = parsePolicyFile(configPath);
 
     try {
       const token = createDelegation(userKey, agentPubKey, config.scope, {
         expires_at: new Date(Date.now() + durationMs).toISOString(),
-        max_uses: opts.maxUses ? parseInt(opts.maxUses) : undefined,
+        max_uses: maxUses,
         context_hash: opts.contextHash,
       });
 

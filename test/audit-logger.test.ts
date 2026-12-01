@@ -1,7 +1,9 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { exec } from "node:child_process";
+import { promisify } from "node:util";
 import { generateKeyPair, encodeBase64 } from "../src/crypto/keys";
 import { signActionRequest } from "../src/engine/evaluator";
 import type { ActionRequest, ActionDecision } from "../src/engine/evaluator";
@@ -373,4 +375,31 @@ describe("audit/logger", () => {
       expect(result.entries_checked).toBe(50);
     });
   });
+});
+
+describe("audit/logger: first open from several processes", () => {
+  const raceDir = join(tmpdir(), `signet-audit-race-${Date.now()}`);
+
+  afterEach(() => {
+    rmSync(raceDir, { recursive: true, force: true });
+  });
+
+  test("every process opens a database that does not exist yet", async () => {
+    mkdirSync(raceDir, { recursive: true });
+    const script = join(raceDir, "open.ts");
+    writeFileSync(
+      script,
+      `import { AuditLogger } from ${JSON.stringify(join(process.cwd(), "src/audit/logger"))};\n` +
+        `for (const p of process.argv.slice(2)) new AuditLogger(p).close();\n`,
+    );
+    const dbPaths = Array.from({ length: 40 }, (_, i) => join(raceDir, `db-${i}`, "audit.db")).join(" ");
+    const run = () => promisify(exec)(`npx tsx ${script} ${dbPaths}`, { timeout: 90000 }).then(
+      () => "",
+      (err: { stderr?: string }) => err.stderr ?? "failed",
+    );
+
+    const errors = await Promise.all(Array.from({ length: 8 }, run));
+
+    expect(errors.filter((e) => e !== "")).toEqual([]);
+  }, 120000);
 });
