@@ -119,6 +119,16 @@ function delegationUsageKey(delegation: DelegationToken): string {
 }
 
 /**
+ * スコープに書かれたクレデンシャルの規則だけを返す。そのまま添字で引くと
+ * constructor や __proto__ のような継承プロパティが規則として返る。
+ */
+function ownCredentialRule(scope: Scope, name: string) {
+  const credentials = scope.credentials;
+  if (!credentials || !Object.prototype.hasOwnProperty.call(credentials, name)) return undefined;
+  return credentials[name];
+}
+
+/**
  * このリクエストに掛かる max_uses を 1 回分まとめて消費する。
  * どれかが使い切られていれば何も消費せず、拒否理由を返す。
  */
@@ -131,7 +141,7 @@ function spendUses(
   const limits: Array<{ key: string; max: number }> = [];
   const credentialKey = `credential:${request.target}`;
   const credentialMax = request.action === "use_credential"
-    ? scope.credentials?.[request.target]?.max_uses
+    ? ownCredentialRule(scope, request.target)?.max_uses
     : undefined;
   if (credentialMax !== undefined) {
     limits.push({ key: credentialKey, max: credentialMax });
@@ -282,7 +292,7 @@ export async function evaluate(
     if (opts?.onAsk) {
       // credential max_uses チェック（ask判定のクレデンシャルにも適用）
       if (request.action === "use_credential" && opts?.auditLogger && scope.credentials) {
-        const credRule = scope.credentials[request.target];
+        const credRule = ownCredentialRule(scope, request.target);
         if (credRule?.max_uses !== undefined) {
           const credKey = `credential:${request.target}`;
           const currentCount = opts.auditLogger.getUsageCount(credKey);
