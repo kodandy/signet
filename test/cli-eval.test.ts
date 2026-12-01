@@ -240,6 +240,54 @@ describe("signet eval: the signed token is the policy", () => {
   });
 });
 
+describe("signet revoke", () => {
+  function revokedHashes(): string[] {
+    const logger = new AuditLogger(AUDIT_DB);
+    const hashes = logger.listRevokedTokens().map((t) => t.token_hash);
+    logger.close();
+    return hashes;
+  }
+
+  test("the signature from the token file revokes that token", () => {
+    setupAgent("bot", userKey);
+    const signature: string = JSON.parse(readFileSync(TOKEN_PATH, "utf-8")).signature;
+
+    const revoke = runSignet(`revoke '${signature}'`);
+    const evaluated = runSignet(`eval "npm test" --agent bot --token ${TOKEN_PATH}`);
+
+    expect(revoke.exitCode).toBe(0);
+    expect(evaluated.exitCode).toBe(1);
+    expect(readAudit().entries[0].decision.reason).toContain("revoked");
+  });
+
+  test.each([
+    ["a trailing space", (sig: string) => `${sig} `],
+    ["its padding removed", (sig: string) => sig.replace(/=+$/, "")],
+    ["base64url letters", (sig: string) => `${sig.replace(/[+/]/g, "A").slice(0, -4)}_-==`],
+    ["63 hex digits", () => "a".repeat(63)],
+    ["upper-case hex", () => "A".repeat(64)],
+    ["plain text", () => "not-a-signature"],
+  ])("a signature with %s is refused and nothing is revoked", (_label, respell) => {
+    setupAgent("bot", userKey);
+    const signature: string = JSON.parse(readFileSync(TOKEN_PATH, "utf-8")).signature;
+
+    const { stderr, exitCode } = runSignet(`revoke '${respell(signature)}'`);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("is not a token signature");
+    expect(revokedHashes()).toEqual([]);
+  });
+
+  test("a 64-digit hex hash is stored as given", () => {
+    const hash = "ab".repeat(32);
+
+    const { exitCode } = runSignet(`revoke ${hash}`);
+
+    expect(exitCode).toBe(0);
+    expect(revokedHashes()).toEqual([hash]);
+  });
+});
+
 describe("signet eval: context-bound tokens", () => {
   const BOUND = { context_hash: "a".repeat(64) };
 
