@@ -617,12 +617,22 @@ describe("generic wrapper (end to end)", () => {
    * not UTF-8 can be passed (printf '\241'). 'signet' is a stand-in that records the line it is
    * asked about and answers with 'verdict'; the real command records how it was called.
    */
-  function runWrappedRaw(shellWords: string, env: Record<string, string | undefined>, verdict: number = 0, timeout: number = 20000) {
+  function runWrappedRaw(
+    shellWords: string,
+    env: Record<string, string | undefined>,
+    verdict: number = 0,
+    timeout: number = 20000,
+    realCommand: string | null = null,
+  ) {
     setupWrapper(false);
     const evalFile = join(TEST_DIR, "eval-line");
     const ranFile = join(TEST_DIR, "ran");
     writeFileSync(join(shimDir, "signet"), `#!/bin/sh\nprintf '%s' "$2" > '${evalFile}'\nexit ${verdict}\n`, { mode: 0o755 });
-    writeFileSync(join(realDir, "fakecmd"), `#!/bin/sh\nprintf '%s %s' "$#" "\${LC_ALL-unset}" > '${ranFile}'\n`, { mode: 0o755 });
+    writeFileSync(
+      join(realDir, "fakecmd"),
+      realCommand ?? `#!/bin/sh\nprintf '%s %s' "$#" "\${LC_ALL-unset}" > '${ranFile}'\n`,
+      { mode: 0o755 },
+    );
     const childEnv: Record<string, string | undefined> = {
       ...process.env,
       HOME: TEST_DIR,
@@ -634,9 +644,17 @@ describe("generic wrapper (end to end)", () => {
     }
     // The launching shell builds the arguments under LC_ALL=C, so the bytes are its input
     // unchanged; the wrapper then starts with the LC_ALL under test.
+    // Shell options asked for through the environment are handed over the same way: the
+    // launching shell would keep them for itself.
     const callerLocale = childEnv.LC_ALL === undefined ? "-u LC_ALL" : `LC_ALL='${childEnv.LC_ALL}'`;
+    const callerOptions = ["SHELLOPTS", "BASHOPTS"]
+      .filter((name) => childEnv[name] !== undefined)
+      .map((name) => `${name}='${childEnv[name]}'`)
+      .join(" ");
     childEnv.LC_ALL = "C";
-    const r = spawnSync("/bin/sh", ["-c", `exec /usr/bin/env ${callerLocale} "$0" "$1" ${shellWords}`, OLD_BASH, join(binDir, "fakecmd")], {
+    delete childEnv.SHELLOPTS;
+    delete childEnv.BASHOPTS;
+    const r = spawnSync("/bin/sh", ["-c", `exec /usr/bin/env ${callerLocale} ${callerOptions} "$0" "$1" ${shellWords}`, OLD_BASH, join(binDir, "fakecmd")], {
       cwd: TEST_DIR,
       env: childEnv as NodeJS.ProcessEnv,
       timeout,
@@ -651,7 +669,11 @@ describe("generic wrapper (end to end)", () => {
 
   const hex = (text: string) => Buffer.from(text, "latin1").toString("hex");
 
-  test("under a multibyte locale the line that is evaluated and the arguments the command gets are the caller's bytes", () => {
+  // Where the locale is not installed bash falls back to C and says so on stderr: the fault
+  // these two tests are about cannot show there.
+  const HAS_CP949 = (spawnSync("locale", ["-a"], { encoding: "utf-8" }).stdout ?? "").split("\n").includes("ko_KR.CP949");
+
+  test.skipIf(!HAS_CP949)("under a multibyte locale the line that is evaluated and the arguments the command gets are the caller's bytes", () => {
     const { exitCode, evalLineHex, ran } = runWrappedRaw(`"$(printf 'a\\241 b')" "$(printf '\\346\\227\\245a')"`, {
       LC_ALL: "ko_KR.CP949",
     });
@@ -661,7 +683,7 @@ describe("generic wrapper (end to end)", () => {
     expect(ran).toBe("2 ko_KR.CP949");
   });
 
-  test("under a multibyte locale the blocked message is the command's bytes and nothing more", () => {
+  test.skipIf(!HAS_CP949)("under a multibyte locale the blocked message is the command's bytes and nothing more", () => {
     const { exitCode, stderrHex, ran } = runWrappedRaw(`-rf "$(printf '\\307\\321\\261\\333')" "$(printf 'a\\302b')"`, { LC_ALL: "ko_KR.CP949" }, 1);
 
     expect(exitCode).toBe(1);
@@ -702,6 +724,46 @@ describe("generic wrapper (end to end)", () => {
     expect(stderr).toContain("was called while signet was evaluating 'x?[2J?signet: command allowed'");
     expect(stderr).not.toContain("\x1b");
     expect(stderr.split("\n").filter((line) => line.startsWith("signet: command allowed"))).toEqual([]);
+  });
+
+  test("the command gets no LC_ALL when the caller set none and asked for every variable to be exported", () => {
+    const { exitCode, ran } = runWrappedRaw("hello", { LC_ALL: undefined, SHELLOPTS: "allexport" });
+
+    expect(exitCode).toBe(0);
+    expect(ran).toBe("1 unset");
+  });
+
+  test("verbose mode asked for by the caller does not print the wrapper's own lines past the first step", () => {
+    const { exitCode, stderrHex, ran } = runWrappedRaw("hello", { LC_ALL: "C", SHELLOPTS: "verbose" });
+
+    const stderr = Buffer.from(stderrHex, "hex").toString("latin1");
+    expect(exitCode).toBe(0);
+    expect(ran).toBe("1 C");
+    expect(stderr.split("\n").filter((line) => line.includes("ORIGINAL") || line.includes("signet eval"))).toEqual([]);
+  });
+
+  test("a field separator set before the wrapper starts does not change the line that is evaluated", () => {
+    mkdirSync(TEST_DIR, { recursive: true });
+    const startup = join(TEST_DIR, "startup.sh");
+    writeFileSync(startup, "IFS=x\n");
+
+    const { exitCode, evalLineHex, ran } = runWrappedRaw("a b", { LC_ALL: "C", BASH_ENV: startup });
+
+    expect(exitCode).toBe(0);
+    expect(evalLineHex).toBe(hex("fakecmd a b"));
+    expect(ran).toBe("2 C");
+  });
+
+  test("a real command that cannot be started is reported once", () => {
+    const { exitCode, stderrHex, ran } = runWrappedRaw("hello", { LC_ALL: "C", BASHOPTS: "execfail" }, 0, 20000, "#!/nonexistent/interpreter\n");
+
+    // bash 3.2 adds a line of its own to each failed start; the line counted is the one every bash
+    // prints. A bash that knows 'execfail' goes on after a failed start, which is where a second
+    // attempt would show.
+    const lines = Buffer.from(stderrHex, "hex").toString("latin1").split("\n").filter((line) => line.includes("bad interpreter"));
+    expect(exitCode).not.toBe(0);
+    expect(ran).toBe(null);
+    expect(lines.length).toBe(1);
   });
 
   function runWrappedBounded(path: string, args: string[], timeout: number = 8000) {

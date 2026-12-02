@@ -336,8 +336,9 @@ done
 # the command itself gets the caller's LC_ALL, or none if the caller had none.
 if [ -n "$LC_ALL_WAS_SET" ]; then
   LC_ALL="$LC_ALL_SAVED" exec "$ORIGINAL" "$@"
+else
+  exec "$ORIGINAL" "$@"
 fi
-exec "$ORIGINAL" "$@"
 `;
 }
 
