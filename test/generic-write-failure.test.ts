@@ -15,20 +15,13 @@ const disk = vi.hoisted(() => ({
   closed: [] as number[],
 }));
 
-// Whichever call writes the script's text meets the disk above.
+// The call that writes the script's text meets the disk above.
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   const full = () => Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
   return {
     ...actual,
-    writeFileSync: (path: unknown, data: unknown, options: unknown) => {
-      if (typeof path === "string" && path.includes("disk-full") && disk.behaviour !== "plain") {
-        actual.writeFileSync(path, String(data).slice(0, 100), options as never);
-        throw full();
-      }
-      return actual.writeFileSync(path as never, data as never, options as never);
-    },
-    writeSync: (fd: number, bytes: Uint8Array, offset: number, length: number) => {
+    writeSync: (fd: number, bytes: Uint8Array, offset: number = 0, length: number = bytes.length - offset) => {
       disk.writes += 1;
       disk.written.push(fd);
       if (disk.behaviour === "plain") return actual.writeSync(fd, bytes, offset, length);

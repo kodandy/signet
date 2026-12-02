@@ -333,7 +333,11 @@ while [ $KEEP -lt $((1 << BLANKS)) ]; do
 done
 
 # Execute original command. The arguments are expanded while the shell still works on bytes;
-# the command itself gets the caller's LC_ALL, or none if the caller had none.
+# the command itself gets the caller's LC_ALL, or none if the caller had none. A PATH entry can
+# begin with '-'; with './' in front the path is not read as an option of 'exec'.
+case "$ORIGINAL" in
+  -*) ORIGINAL="./$ORIGINAL" ;;
+esac
 if [ -n "$LC_ALL_WAS_SET" ]; then
   LC_ALL="$LC_ALL_SAVED" exec "$ORIGINAL" "$@"
 else

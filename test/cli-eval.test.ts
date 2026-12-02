@@ -766,6 +766,37 @@ describe("generic wrapper (end to end)", () => {
     expect(lines.length).toBe(1);
   });
 
+  test("a real command that cannot be started is reported once when the caller set no LC_ALL", () => {
+    const { exitCode, stderrHex, ran } = runWrappedRaw("hello", { LC_ALL: undefined, BASHOPTS: "execfail" }, 0, 20000, "#!/nonexistent/interpreter\n");
+
+    const lines = Buffer.from(stderrHex, "hex").toString("latin1").split("\n").filter((line) => line.includes("bad interpreter"));
+    expect(exitCode).not.toBe(0);
+    expect(ran).toBe(null);
+    expect(lines.length).toBe(1);
+  });
+
+  test.each([["C"], [undefined]])("a PATH entry that begins with '-' is a directory, not an option of the shell (LC_ALL %s)", (locale) => {
+    const dashDir = join(TEST_DIR, "-a");
+    mkdirSync(dashDir, { recursive: true });
+    writeFileSync(join(dashDir, "fakecmd"), `#!/bin/sh\nprintf 'DASH %s' "$#" > '${join(TEST_DIR, "ran")}'\n`, { mode: 0o755 });
+
+    const { exitCode, evalLineHex, ran } = runWrappedRaw("hello", { LC_ALL: locale, PATH: `${binDir}:${shimDir}:-a:/usr/bin:/bin` });
+
+    expect(evalLineHex).toBe(hex("fakecmd hello"));
+    expect(ran).toBe("DASH 1");
+    expect(exitCode).toBe(0);
+  });
+
+  test.skipIf(!HAS_CP949)("under a multibyte locale each argument the command gets holds the caller's bytes", () => {
+    const argsFile = join(TEST_DIR, "args");
+    const recorder = `#!/usr/bin/perl\nopen(my $out, '>', '${argsFile}') or die; binmode($out); print $out join('|', @ARGV); close($out);\n`;
+
+    const { exitCode } = runWrappedRaw(`"$(printf 'a\\241 b')" "$(printf '\\346\\227\\245a')" "$(printf '\\307\\321\\261\\333')"`, { LC_ALL: "ko_KR.CP949" }, 0, 20000, recorder);
+
+    expect(exitCode).toBe(0);
+    expect(readFileSync(argsFile).toString("hex")).toBe(hex("a\xa1 b|\xe6\x97\xa5a|\xc7\xd1\xb1\xdb"));
+  });
+
   function runWrappedBounded(path: string, args: string[], timeout: number = 8000) {
     const r = spawnSync("fakecmd", args, {
       cwd: TEST_DIR,
