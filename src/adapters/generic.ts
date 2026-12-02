@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, fstatSync, statSync, unlinkSync, renameSync, constants } from "node:fs";
+import { existsSync, mkdirSync, openSync, readSync, writeSync, closeSync, fstatSync, statSync, unlinkSync, renameSync, constants } from "node:fs";
 import { join } from "node:path";
 import type { Scope } from "../policy/scope";
 
@@ -130,8 +130,18 @@ export function generateWrappers(
 function writeWrapper(path: string, script: string): void {
   const draft = `${path}.${process.pid}.tmp`;
   // "wx" fails on a file that is already there; that file is someone else's and is left alone.
-  writeFileSync(draft, script, { mode: 0o755, flag: "wx" });
+  const fd = openSync(draft, "wx", 0o755);
+  // From here the draft is this run's own: a write that fails part way must not leave it behind.
   try {
+    try {
+      const bytes = Buffer.from(script, "utf-8");
+      let done = 0;
+      while (done < bytes.length) {
+        done += writeSync(fd, bytes, done, bytes.length - done);
+      }
+    } finally {
+      closeSync(fd);
+    }
     renameSync(draft, path);
   } catch (err) {
     try {
@@ -147,6 +157,19 @@ function generateWrapperScript(cmdName: string): string {
   return `#!/usr/bin/env bash
 ${WRAPPER_MARKER}${cmdName}
 # Intercepts command execution for policy checking
+
+# The caller's environment can turn shell options on (SHELLOPTS): tracing would print every
+# value below unreplaced, and allexport would hand the LC_ALL set here to the real command.
+set +axv
+
+# The script works on bytes. In a multibyte locale bash 3.2 adds a byte of its own (0x01) after
+# some characters when it joins or prints text, splits an argument in two, and takes minutes
+# over a long one; then the line that is evaluated is not the command that runs. The caller's
+# LC_ALL is put back for the real command at the end.
+LC_ALL_WAS_SET="\${LC_ALL+x}"
+LC_ALL_SAVED="\${LC_ALL:-}"
+LC_ALL=C
+IFS=$' \\t\\n'
 
 # What is printed can come from an argument, a directory name or 'signet eval'. Control
 # characters in it (C0, DEL, and C1 in UTF-8) are replaced, so they cannot clear the screen or
@@ -270,21 +293,32 @@ if [ $BLANKS -gt $MAX_BLANKS ]; then
 fi
 
 # KEEP is a bit mask over the blank arguments; 0, evaluated first, leaves them all out.
+# The arguments that stay are collected and joined once: adding them to a string one at a
+# time takes seconds for tens of thousands of arguments.
 KEEP=0
 while [ $KEEP -lt $((1 << BLANKS)) ]; do
-  FULL_CMD="${cmdName}"
-  BIT=0
-  for ARG in "$@"; do
-    case "$ARG" in
-      *[!$' \\t\\n\\r\\v\\f']*) FULL_CMD="$FULL_CMD $ARG" ;;
-      *)
-        if [ $(((KEEP >> BIT) & 1)) -eq 1 ]; then
-          FULL_CMD="$FULL_CMD $ARG"
-        fi
-        BIT=$((BIT + 1))
-        ;;
-    esac
-  done
+  if [ $BLANKS -eq 0 ]; then
+    KEPT=("$@")
+  else
+    KEPT=()
+    BIT=0
+    for ARG in "$@"; do
+      case "$ARG" in
+        *[!$' \\t\\n\\r\\v\\f']*) KEPT+=("$ARG") ;;
+        *)
+          if [ $(((KEEP >> BIT) & 1)) -eq 1 ]; then
+            KEPT+=("$ARG")
+          fi
+          BIT=$((BIT + 1))
+          ;;
+      esac
+    done
+  fi
+  if [ \${#KEPT[@]} -eq 0 ]; then
+    FULL_CMD="${cmdName}"
+  else
+    FULL_CMD="${cmdName} \${KEPT[*]}"
+  fi
 
   EVAL_ERR=$(SIGNET_WRAPPER_EVAL="${cmdName}" signet eval "$FULL_CMD" 2>&1 >/dev/null)
   EVAL_RESULT=$?
@@ -298,7 +332,11 @@ while [ $KEEP -lt $((1 << BLANKS)) ]; do
   KEEP=$((KEEP + 1))
 done
 
-# Execute original command
+# Execute original command. The arguments are expanded while the shell still works on bytes;
+# the command itself gets the caller's LC_ALL, or none if the caller had none.
+if [ -n "$LC_ALL_WAS_SET" ]; then
+  LC_ALL="$LC_ALL_SAVED" exec "$ORIGINAL" "$@"
+fi
 exec "$ORIGINAL" "$@"
 `;
 }
