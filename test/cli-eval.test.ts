@@ -608,6 +608,102 @@ describe("generic wrapper (end to end)", () => {
     expect(stderr.split("\n").filter((line) => line.startsWith("signet: command allowed"))).toEqual([]);
   });
 
+  // The oldest bash still shipped (3.2, /bin/bash on macOS) is where the multibyte and speed
+  // problems below show; where there is no /bin/bash the first bash on PATH is used.
+  const OLD_BASH = existsSync("/bin/bash") ? "/bin/bash" : "bash";
+
+  /**
+   * Runs the wrapper under OLD_BASH with arguments given as shell words, so that bytes that are
+   * not UTF-8 can be passed (printf '\241'). 'signet' is a stand-in that records the line it is
+   * asked about and answers with 'verdict'; the real command records how it was called.
+   */
+  function runWrappedRaw(shellWords: string, env: Record<string, string | undefined>, verdict: number = 0, timeout: number = 20000) {
+    setupWrapper(false);
+    const evalFile = join(TEST_DIR, "eval-line");
+    const ranFile = join(TEST_DIR, "ran");
+    writeFileSync(join(shimDir, "signet"), `#!/bin/sh\nprintf '%s' "$2" > '${evalFile}'\nexit ${verdict}\n`, { mode: 0o755 });
+    writeFileSync(join(realDir, "fakecmd"), `#!/bin/sh\nprintf '%s %s' "$#" "\${LC_ALL-unset}" > '${ranFile}'\n`, { mode: 0o755 });
+    const childEnv: Record<string, string | undefined> = {
+      ...process.env,
+      HOME: TEST_DIR,
+      PATH: `${binDir}:${shimDir}:${realDir}:/usr/bin:/bin`,
+      ...env,
+    };
+    for (const name of Object.keys(childEnv)) {
+      if (childEnv[name] === undefined) delete childEnv[name];
+    }
+    // The launching shell builds the arguments under LC_ALL=C, so the bytes are its input
+    // unchanged; the wrapper then starts with the LC_ALL under test.
+    const callerLocale = childEnv.LC_ALL === undefined ? "-u LC_ALL" : `LC_ALL='${childEnv.LC_ALL}'`;
+    childEnv.LC_ALL = "C";
+    const r = spawnSync("/bin/sh", ["-c", `exec /usr/bin/env ${callerLocale} "$0" "$1" ${shellWords}`, OLD_BASH, join(binDir, "fakecmd")], {
+      cwd: TEST_DIR,
+      env: childEnv as NodeJS.ProcessEnv,
+      timeout,
+    });
+    return {
+      exitCode: r.status,
+      stderrHex: (r.stderr ?? Buffer.alloc(0)).toString("hex"),
+      evalLineHex: existsSync(evalFile) ? readFileSync(evalFile).toString("hex") : null,
+      ran: existsSync(ranFile) ? readFileSync(ranFile, "utf-8") : null,
+    };
+  }
+
+  const hex = (text: string) => Buffer.from(text, "latin1").toString("hex");
+
+  test("under a multibyte locale the line that is evaluated and the arguments the command gets are the caller's bytes", () => {
+    const { exitCode, evalLineHex, ran } = runWrappedRaw(`"$(printf 'a\\241 b')" "$(printf '\\346\\227\\245a')"`, {
+      LC_ALL: "ko_KR.CP949",
+    });
+
+    expect(exitCode).toBe(0);
+    expect(evalLineHex).toBe(hex("fakecmd a\xa1 b \xe6\x97\xa5a"));
+    expect(ran).toBe("2 ko_KR.CP949");
+  });
+
+  test("under a multibyte locale the blocked message is the command's bytes and nothing more", () => {
+    const { exitCode, stderrHex, ran } = runWrappedRaw(`-rf "$(printf '\\307\\321\\261\\333')" "$(printf 'a\\302b')"`, { LC_ALL: "ko_KR.CP949" }, 1);
+
+    expect(exitCode).toBe(1);
+    expect(stderrHex).toBe(hex("signet: command blocked (exit 1): fakecmd -rf \xc7\xd1\xb1\xdb a\xc2b\n"));
+    expect(ran).toBe(null);
+  });
+
+  test("the command gets no LC_ALL when the caller set none", () => {
+    const { exitCode, ran } = runWrappedRaw("hello", { LC_ALL: undefined, LANG: "ko_KR.CP949" });
+
+    expect(exitCode).toBe(0);
+    expect(ran).toBe("1 unset");
+  });
+
+  test("the command gets the caller's LC_ALL even when it is empty", () => {
+    const { exitCode, ran } = runWrappedRaw("hello", { LC_ALL: "" });
+
+    expect(exitCode).toBe(0);
+    expect(ran).toBe("1 ");
+  });
+
+  test("a command with twenty thousand arguments and three blank ones is evaluated without a long wait", () => {
+    const { exitCode, evalLineHex, ran } = runWrappedRaw(`"" " " "" $(printf 'a %.0s' $(seq 1 20000))`, { LC_ALL: "en_US.UTF-8" }, 0, 15000);
+
+    expect(exitCode).toBe(0);
+    expect(evalLineHex).toBe(hex("fakecmd     " + "a ".repeat(20000).trimEnd()));
+    expect(ran).toBe("20003 en_US.UTF-8");
+  }, 30000);
+
+  test("shell tracing asked for by the caller does not print the wrapper's text unreplaced", () => {
+    const { exitCode, stderrHex } = runWrappedRaw("hello", {
+      SHELLOPTS: "xtrace",
+      SIGNET_WRAPPER_EVAL: "x\x1b[2J\nsignet: command allowed",
+    });
+
+    const stderr = Buffer.from(stderrHex, "hex").toString("latin1");
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("was called while signet was evaluating 'x?[2J?signet: command allowed'");
+    expect(stderr).not.toContain("\x1b");
+    expect(stderr.split("\n").filter((line) => line.startsWith("signet: command allowed"))).toEqual([]);
+  });
+
   function runWrappedBounded(path: string, args: string[], timeout: number = 8000) {
     const r = spawnSync("fakecmd", args, {
       cwd: TEST_DIR,
