@@ -9,7 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Generic PATH wrapper: a `PATH` entry beginning with `-` (a relative directory such as `-a` holding a file named like the wrapped command) made `exec` read the real command's path as an option, so the first argument was started as the program while a different line had been evaluated. A caller that controls `PATH` and the working directory could run a command that the policy was never asked about. The path now gets `./` in front. Wrappers written by 0.1.0 have this fault; run `signet adapt generic` again to rewrite them.
+- Generic PATH wrapper: a `PATH` entry beginning with `-` (a relative directory such as `-a` holding a file named like the wrapped command) made `exec` read the real command's path as an option, so the first argument was started as the program while a different line had been evaluated. This happens with the options that end in `a` (`-a`, `-la`); with any other, `exec` fails and nothing runs. A caller that controls `PATH` and the working directory could run a command that the policy was never asked about. The path now gets `./` in front. Wrappers written by 0.1.0 have this fault where `which` prints the path as it is written in `PATH` (the `which` of macOS does; GNU `which` 2.25 prints an absolute path and the fault does not show).
+- Generic PATH wrapper: a wrapper written by 0.1.0 runs the command without asking when `signet` is not on `PATH`, and asks with `signet check`, which writes nothing to the audit log. Wrappers now call `signet eval` and block the command when it cannot be run.
+
+To replace wrappers written by 0.1.0: update signet first, then run `signet adapt generic` in every project that has a `signet.yml`. It rewrites only the wrappers for the commands named in the `deny` and `ask` rules of the `signet.yml` in the current directory, and all projects share one wrapper directory (`~/.signet/bin`). A wrapper there for a command that no policy names any more is not rewritten; remove it by hand.
 
 ## [0.1.0] - 2026-03-11
 
