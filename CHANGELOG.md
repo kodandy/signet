@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- Generic PATH wrapper: a `PATH` entry beginning with `-` (a relative directory such as `-a` holding a file named like the wrapped command) made `exec` read the real command's path as an option, so the first argument was started as the program while a different line had been evaluated. A caller that controls `PATH` and the working directory could run a command that the policy was never asked about. The path now gets `./` in front. Wrappers written by 0.1.0 have this fault; run `signet adapt generic` again to rewrite them.
+
 ## [0.1.0] - 2026-03-11
 
 ### Changed

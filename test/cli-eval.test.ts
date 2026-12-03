@@ -775,19 +775,27 @@ describe("generic wrapper (end to end)", () => {
     expect(lines.length).toBe(1);
   });
 
-  test.each([["C"], [undefined]])("a PATH entry that begins with '-' is a directory, not an option of the shell (LC_ALL %s)", (locale) => {
-    const dashDir = join(TEST_DIR, "-a");
+  test.each([
+    ["-a", "C"],
+    ["-a", undefined],
+    ["--", "C"],
+    ["-", undefined],
+    ["-c", "C"],
+    ["-l x", undefined],
+  ])("a PATH entry that begins with '-' (%j) is a directory, not an option of 'exec' (LC_ALL %s)", (entry, locale) => {
+    const dashDir = join(TEST_DIR, entry);
     mkdirSync(dashDir, { recursive: true });
     writeFileSync(join(dashDir, "fakecmd"), `#!/bin/sh\nprintf 'DASH %s' "$#" > '${join(TEST_DIR, "ran")}'\n`, { mode: 0o755 });
 
-    const { exitCode, evalLineHex, ran } = runWrappedRaw("hello", { LC_ALL: locale, PATH: `${binDir}:${shimDir}:-a:/usr/bin:/bin` });
+    const { exitCode, evalLineHex, ran } = runWrappedRaw("hello", { LC_ALL: locale, PATH: `${binDir}:${shimDir}:${entry}:/usr/bin:/bin` });
 
     expect(evalLineHex).toBe(hex("fakecmd hello"));
     expect(ran).toBe("DASH 1");
     expect(exitCode).toBe(0);
   });
 
-  test.skipIf(!HAS_CP949)("under a multibyte locale each argument the command gets holds the caller's bytes", () => {
+  // The command that records its arguments is a perl script: a shell would rewrite the bytes itself.
+  test.skipIf(!HAS_CP949 || !existsSync("/usr/bin/perl"))("under a multibyte locale each argument the command gets holds the caller's bytes", () => {
     const argsFile = join(TEST_DIR, "args");
     const recorder = `#!/usr/bin/perl\nopen(my $out, '>', '${argsFile}') or die; binmode($out); print $out join('|', @ARGV); close($out);\n`;
 
