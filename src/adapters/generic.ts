@@ -332,8 +332,9 @@ while [ $KEEP -lt $((1 << BLANKS)) ]; do
   KEEP=$((KEEP + 1))
 done
 
-# A PATH entry can begin with '-'; with './' in front the path is not read as an option of
-# 'exec', which would start another program than the one that was evaluated.
+# A PATH entry can begin with '-'; with './' in front the path is not read as options of 'exec'.
+# Read as options that end in 'a' ('-a', '-la'), it makes 'exec' start the first argument, which
+# no evaluated line named as a command; read as any other option, it makes 'exec' fail.
 case "$ORIGINAL" in
   -*) ORIGINAL="./$ORIGINAL" ;;
 esac

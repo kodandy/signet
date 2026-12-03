@@ -782,20 +782,28 @@ describe("generic wrapper (end to end)", () => {
     ["-", undefined],
     ["-c", "C"],
     ["-l x", undefined],
+    ["-la", "C"],
+    ["-ca", undefined],
   ])("a PATH entry that begins with '-' (%j) is a directory, not an option of 'exec' (LC_ALL %s)", (entry, locale) => {
     const dashDir = join(TEST_DIR, entry);
     mkdirSync(dashDir, { recursive: true });
     writeFileSync(join(dashDir, "fakecmd"), `#!/bin/sh\nprintf 'DASH %s' "$#" > '${join(TEST_DIR, "ran")}'\n`, { mode: 0o755 });
+    // With the path read as options ending in 'a', 'exec' starts the first argument, which no line named as a command.
+    const notEvaluated = join(TEST_DIR, "not-evaluated");
+    writeFileSync(join(dashDir, "hello"), `#!/bin/sh\nprintf 'x' > '${notEvaluated}'\n`, { mode: 0o755 });
 
     const { exitCode, evalLineHex, ran } = runWrappedRaw("hello", { LC_ALL: locale, PATH: `${binDir}:${shimDir}:${entry}:/usr/bin:/bin` });
 
     expect(evalLineHex).toBe(hex("fakecmd hello"));
+    expect(existsSync(notEvaluated)).toBe(false);
     expect(ran).toBe("DASH 1");
     expect(exitCode).toBe(0);
   });
 
   // The command that records its arguments is a perl script: a shell would rewrite the bytes itself.
-  test.skipIf(!HAS_CP949 || !existsSync("/usr/bin/perl"))("under a multibyte locale each argument the command gets holds the caller's bytes", () => {
+  const HAS_PERL = spawnSync("/usr/bin/perl", ["-e", "exit 0"]).status === 0;
+
+  test.skipIf(!HAS_CP949 || !HAS_PERL)("under a multibyte locale each argument the command gets holds the caller's bytes", () => {
     const argsFile = join(TEST_DIR, "args");
     const recorder = `#!/usr/bin/perl\nopen(my $out, '>', '${argsFile}') or die; binmode($out); print $out join('|', @ARGV); close($out);\n`;
 
