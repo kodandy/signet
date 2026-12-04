@@ -333,9 +333,10 @@ while [ $KEEP -lt $((1 << BLANKS)) ]; do
 done
 
 # A PATH entry can begin with '-'; with './' in front the path is not read as options of 'exec'.
-# Read as options, '-', then 'c' or 'l', then 'a' ('-a', '-la', '-ab') makes 'exec' take the rest
-# as a name and start the first argument, which no evaluated line named as a command; any other
-# word that begins with '-' makes 'exec' fail.
+# Read as options, '-', then any number of 'c' and 'l', then 'a' ('-a', '-la', '-ab') makes 'exec'
+# take the rest as a name and go on to the arguments: it starts the first of them that it does
+# not read as an option too, which no evaluated line named as a command. Any other path that
+# begins with '-' makes 'exec' fail.
 case "$ORIGINAL" in
   -*) ORIGINAL="./$ORIGINAL" ;;
 esac

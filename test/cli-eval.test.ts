@@ -359,7 +359,7 @@ describe("generic wrapper (end to end)", () => {
   const binDir = join(SIGNET_HOME, "bin");
   const realDir = join(TEST_DIR, "real");
   const shimDir = join(TEST_DIR, "shim");
-  const nodeBin = dirname(execSync("command -v npx", { encoding: "utf-8" }).trim());
+  const nodeBin = dirname(execSync("command -v npx", { encoding: "utf-8", timeout: 10000 }).trim());
 
   function setupWrapper(withSignet: boolean, policyYml: string = WRAPPER_POLICY_YML): string {
     setupAgent("bot", userKey, policyYml);
@@ -671,7 +671,7 @@ describe("generic wrapper (end to end)", () => {
 
   // Where the locale is not installed bash falls back to C and says so on stderr: the fault
   // these two tests are about cannot show there.
-  const HAS_CP949 = (spawnSync("locale", ["-a"], { encoding: "utf-8" }).stdout ?? "").split("\n").includes("ko_KR.CP949");
+  const HAS_CP949 = (spawnSync("locale", ["-a"], { encoding: "utf-8", timeout: 5000 }).stdout ?? "").split("\n").includes("ko_KR.CP949");
 
   test.skipIf(!HAS_CP949)("under a multibyte locale the line that is evaluated and the arguments the command gets are the caller's bytes", () => {
     const { exitCode, evalLineHex, ran } = runWrappedRaw(`"$(printf 'a\\241 b')" "$(printf '\\346\\227\\245a')"`, {
@@ -792,8 +792,8 @@ describe("generic wrapper (end to end)", () => {
     const dashDir = join(TEST_DIR, entry);
     mkdirSync(dashDir, { recursive: true });
     writeFileSync(join(dashDir, "fakecmd"), `#!/bin/sh\nprintf 'DASH %s' "$#" > '${join(TEST_DIR, "ran")}'\n`, { mode: 0o755 });
-    // With the path read as options ('-', then 'c' or 'l', then 'a', then a name), 'exec' starts the first
-    // argument, which no line named as a command.
+    // With the path read as options ('-', then any number of 'c' and 'l', then 'a', then a name), 'exec'
+    // starts the argument 'hello', which no line named as a command.
     const notEvaluated = join(TEST_DIR, "not-evaluated");
     writeFileSync(join(dashDir, "hello"), `#!/bin/sh\nprintf 'x' > '${notEvaluated}'\n`, { mode: 0o755 });
 
