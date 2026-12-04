@@ -335,9 +335,10 @@ done
 # A PATH entry can begin with '-'; with './' in front the path is not read as options of 'exec'.
 # Read as options, '-', then any number of 'c' and 'l', then 'a' ('-a', '-la', '-ab') makes 'exec'
 # take the rest as a name and go on to the arguments. There it reads options in the same way
-# and starts the first word after them, which no evaluated line named as a command; an argument
-# that it cannot read as an option makes it fail, and with no word left nothing runs. Any other
-# path that begins with '-' makes 'exec' fail.
+# and starts the first word after them, which no evaluated line named as a command. A lone '-'
+# and the word right after '--' are such words; any other argument beginning with '-' that is
+# not an option makes it fail, and with no word left nothing runs. Any other path that begins
+# with '-' makes 'exec' fail.
 case "$ORIGINAL" in
   -*) ORIGINAL="./$ORIGINAL" ;;
 esac
