@@ -175,9 +175,9 @@ function validateCredentials(
     }
 
     if (cred.max_uses !== undefined) {
-      if (typeof cred.max_uses !== "number") {
+      if (typeof cred.max_uses !== "number" || !Number.isSafeInteger(cred.max_uses) || cred.max_uses < 1) {
         throw new Error(
-          `Invalid signet config: 'scope.credentials.${name}.max_uses' must be a number`,
+          `Invalid signet config: 'scope.credentials.${name}.max_uses' must be a positive integer`,
         );
       }
       rule.max_uses = cred.max_uses;
