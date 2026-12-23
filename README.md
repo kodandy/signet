@@ -3,7 +3,7 @@
 **"Your agent doesn't need your keys. It needs a keyhole."**
 
 [![CI](https://github.com/kodandy/signet/actions/workflows/test.yml/badge.svg)](https://github.com/kodandy/signet/actions/workflows/test.yml)
-[![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen)](package.json)
+[![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](package.json)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Cryptographic authorization delegation layer for local AI agents.
@@ -327,7 +327,7 @@ npm test
 
 ## Tech Stack
 
-- **Runtime**: Node.js ≥18 / Bun
+- **Runtime**: Node.js ≥20 / Bun
 - **Crypto**: [tweetnacl](https://github.com/dchest/tweetnacl-js) (Ed25519) + Node `crypto` (AES-256-GCM)
 - **Storage**: [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) (audit logs)
 - **CLI**: [Commander.js](https://github.com/tj/commander.js)
