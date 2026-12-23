@@ -11,3 +11,4 @@ flake.lock
 .envrc
 .direnv/
 CLAUDE.md
+AGENTS.md
