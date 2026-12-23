@@ -14,7 +14,7 @@ npm install
 npm test
 ```
 
-Requires Node.js 20+ or Bun 1.0+.
+Requires Node.js >=18 (`engines` in `package.json`). CI runs Node 22.24.0.
 
 ## Project Structure
 
@@ -33,7 +33,7 @@ test/           — Tests per module
 
 ## Development
 
-- Runtime: Bun (with Node.js compatibility for npm distribution)
+- Runtime: Node.js >=18 (`engines`); CI runs Node 22.24.0. Bun is available in the Nix dev shell
 - Tests: `vitest` (`npm test`)
 - Type-first: define interfaces before implementation
 - Prefer functions + interfaces over classes
