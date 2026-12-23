@@ -39,7 +39,7 @@
   "author": "kodandy",
   "license": "MIT",
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "dependencies": {
     "better-sqlite3": "^12.6.2",
