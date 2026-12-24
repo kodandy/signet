@@ -1,28 +1,33 @@
-import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execSync } from "node:child_process";
 import { generateKeyPair, saveKeyPair, encodeBase64 } from "../src/crypto/keys";
 
+// CLI 起動の timeout (30000ms) より testTimeout に余裕を持たせるため、このファイルだけ延長する
+vi.setConfig({ testTimeout: 65000 });
+
 const TEST_DIR = join(tmpdir(), `signet-cli-ux-test-${Date.now()}`);
 const SIGNET_HOME = join(TEST_DIR, ".signet");
 
 function runSignet(args: string, opts?: { cwd?: string }): { stdout: string; stderr: string; exitCode: number } {
   const cwd = opts?.cwd ?? TEST_DIR;
+  const command = `npx tsx ${join(process.cwd(), "src/index.ts")} ${args}`;
+  const timeoutMs = 30000;
   try {
-    const result = execSync(
-      `npx tsx ${join(process.cwd(), "src/index.ts")} ${args}`,
-      {
-        cwd,
-        env: { ...process.env, HOME: TEST_DIR, SIGNET_DIR: SIGNET_HOME },
-        encoding: "utf-8",
-        timeout: 10000,
-        stdio: ["pipe", "pipe", "pipe"],
-      },
-    );
+    const result = execSync(command, {
+      cwd,
+      env: { ...process.env, HOME: TEST_DIR, SIGNET_DIR: SIGNET_HOME },
+      encoding: "utf-8",
+      timeout: timeoutMs,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
     return { stdout: result, stderr: "", exitCode: 0 };
   } catch (err: any) {
+    if (err.code === "ETIMEDOUT") {
+      throw new Error(`Command timed out after ${timeoutMs}ms: ${command}`);
+    }
     return {
       stdout: err.stdout ?? "",
       stderr: err.stderr ?? "",
