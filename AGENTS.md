@@ -16,7 +16,7 @@ Details: `docs/signet-architecture.md` (module design, type definitions, data fl
 
 ## Tech Stack
 
-- **Runtime**: Node.js `^22.12.0 || 23.x || 24.x || 25.x` (runtime dependencies, `engines`); `^22.12.0 || 24.x || 25.x` to build/test from source; CI runs Node 22.24.0. Bun is in the Nix dev shell
+- **Runtime**: Node.js `^22.12.0 || 23.x || 24.x || 25.x` (runtime dependencies, `engines`); `^22.12.0 || 24.x || 25.x` to build/test from source; CI runs Node 22.24.0. Node.js 22 is in the Nix dev shell
 - **Crypto**: tweetnacl (Ed25519); **Storage**: better-sqlite3 (audit logs); **CLI**: Commander.js; **Policy**: YAML (`yaml` package); **Distribution**: npm (`ai-signet`)
 
 ## Project Structure
