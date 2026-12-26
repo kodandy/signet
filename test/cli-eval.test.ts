@@ -829,9 +829,10 @@ describe("generic wrapper (end to end)", () => {
     const { exitCode, stderrHex, ran } = runWrappedRaw("hello", { LC_ALL: "C", BASHOPTS: "execfail" }, 0, 20000, "#!/nonexistent/interpreter\n");
 
     // bash 3.2 adds a line of its own to each failed start; the line counted is the one every bash
-    // prints. A bash that knows 'execfail' goes on after a failed start, which is where a second
-    // attempt would show.
-    const lines = Buffer.from(stderrHex, "hex").toString("latin1").split("\n").filter((line) => line.includes("bad interpreter"));
+    // prints. That line says "bad interpreter" up to bash 5.0 and "cannot execute: required file not
+    // found" from bash 5.1 on, so either wording is counted. A bash that knows 'execfail' goes on
+    // after a failed start, which is where a second attempt would show.
+    const lines = Buffer.from(stderrHex, "hex").toString("latin1").split("\n").filter((line) => /bad interpreter|required file not found/.test(line));
     expect(exitCode).not.toBe(0);
     expect(ran).toBe(null);
     expect(lines.length).toBe(1);
@@ -840,7 +841,7 @@ describe("generic wrapper (end to end)", () => {
   test("a real command that cannot be started is reported once when the caller set no LC_ALL", () => {
     const { exitCode, stderrHex, ran } = runWrappedRaw("hello", { LC_ALL: undefined, BASHOPTS: "execfail" }, 0, 20000, "#!/nonexistent/interpreter\n");
 
-    const lines = Buffer.from(stderrHex, "hex").toString("latin1").split("\n").filter((line) => line.includes("bad interpreter"));
+    const lines = Buffer.from(stderrHex, "hex").toString("latin1").split("\n").filter((line) => /bad interpreter|required file not found/.test(line));
     expect(exitCode).not.toBe(0);
     expect(ran).toBe(null);
     expect(lines.length).toBe(1);
