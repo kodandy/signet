@@ -326,7 +326,7 @@ templates/        Preset policy files (node, python, general)
 
 ## Testing
 
-**307 tests across 17 suites**, run on Node 22.24.0 in CI — including 23 adversarial security edge-case tests (see [Security model](#security-model)) and full coverage of crypto, policy matching, the evaluation engine, the vault, the audit chain, and every adapter.
+**488 tests across 20 suites**, run on Node 22.24.0 in CI — including 23 adversarial security edge-case tests (see [Security model](#security-model)) and full coverage of crypto, policy matching, the evaluation engine, the vault, the audit chain, and every adapter.
 
 ```bash
 npm test
@@ -372,7 +372,7 @@ git clone https://github.com/kodandy/signet.git
 cd signet
 npm install
 npm run build       # esbuild → dist/
-npm test            # vitest, 307 tests
+npm test            # vitest, 488 tests
 ```
 
 ## Roadmap
