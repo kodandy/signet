@@ -3,7 +3,7 @@
 **"Your agent doesn't need your keys. It needs a keyhole."**
 
 [![CI](https://github.com/kodandy/signet/actions/workflows/test.yml/badge.svg)](https://github.com/kodandy/signet/actions/workflows/test.yml)
-[![Node](https://img.shields.io/badge/node-20.x%20%7C%7C%2022.x%20%7C%7C%2023.x%20%7C%7C%2024.x%20%7C%7C%2025.x-brightgreen)](package.json)
+[![Node](https://img.shields.io/badge/node-%5E22.12.0%20%7C%7C%2023.x%20%7C%7C%2024.x%20%7C%7C%2025.x-brightgreen)](package.json)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Cryptographic authorization delegation layer for local AI agents.
@@ -65,7 +65,7 @@ Tamper-evident audit trail ([what that does and does not guarantee](#what-the-au
 
 > **Note**: not yet published to npm — install from source for now.
 
-Requires Node.js `^20.19.0 || ^22.12.0 || 24.x || 25.x` to build and test from source (runtime dependencies support `20.x || 22.x || 23.x || 24.x || 25.x`).
+Requires Node.js `^22.12.0 || 24.x || 25.x` to build and test from source (runtime dependencies support `^22.12.0 || 23.x || 24.x || 25.x`).
 
 ```bash
 git clone https://github.com/kodandy/signet.git
@@ -345,7 +345,7 @@ npm test
 
 ## Tech Stack
 
-- **Runtime**: Node.js `20.x || 22.x || 23.x || 24.x || 25.x` (runtime dependencies); `^20.19.0 || ^22.12.0 || 24.x || 25.x` to build/test from source
+- **Runtime**: Node.js `^22.12.0 || 23.x || 24.x || 25.x` (runtime dependencies); `^22.12.0 || 24.x || 25.x` to build/test from source
 - **Crypto**: [tweetnacl](https://github.com/dchest/tweetnacl-js) (Ed25519) + Node `crypto` (AES-256-GCM)
 - **Storage**: [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) (audit logs)
 - **CLI**: [Commander.js](https://github.com/tj/commander.js)
@@ -365,7 +365,7 @@ We simplify for local use:
 
 ## Development
 
-Building and testing from source requires Node.js `^20.19.0 || ^22.12.0 || 24.x || 25.x`. CI runs Node 22.24.0.
+Building and testing from source requires Node.js `^22.12.0 || 24.x || 25.x`. CI runs Node 22.24.0.
 
 ```bash
 git clone https://github.com/kodandy/signet.git
