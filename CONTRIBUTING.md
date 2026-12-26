@@ -14,7 +14,7 @@ npm install
 npm test
 ```
 
-Building and testing from source requires Node.js `^20.19.0 || ^22.12.0 || 24.x || 25.x`. Runtime dependencies support `20.x || 22.x || 23.x || 24.x || 25.x` (`engines` in `package.json`). CI runs Node 22.24.0.
+Building and testing from source requires Node.js `^22.12.0 || 24.x || 25.x`. Runtime dependencies support `^22.12.0 || 23.x || 24.x || 25.x` (`engines` in `package.json`). CI runs Node 22.24.0.
 
 ## Project Structure
 
@@ -35,7 +35,7 @@ test/           — Tests per module
 
 ## Development
 
-- Runtime: Node.js `20.x || 22.x || 23.x || 24.x || 25.x` (runtime dependencies, `engines`); `^20.19.0 || ^22.12.0 || 24.x || 25.x` to build/test from source; CI runs Node 22.24.0. Bun is available in the Nix dev shell
+- Runtime: Node.js `^22.12.0 || 23.x || 24.x || 25.x` (runtime dependencies, `engines`); `^22.12.0 || 24.x || 25.x` to build/test from source; CI runs Node 22.24.0. Bun is available in the Nix dev shell
 - Tests: `vitest` (`npm test`)
 - Type-first: define interfaces before implementation
 - Prefer functions + interfaces over classes
