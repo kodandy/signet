@@ -16,7 +16,7 @@ Details: `docs/signet-architecture.md` (module design, type definitions, data fl
 
 ## Tech Stack
 
-- **Runtime**: Node.js >=20 (`engines`); CI runs Node 22.24.0. Bun is in the Nix dev shell
+- **Runtime**: Node.js `20.x || 22.x || 23.x || 24.x || 25.x` (runtime dependencies, `engines`); `^20.19.0 || ^22.12.0 || 24.x || 25.x` to build/test from source; CI runs Node 22.24.0. Bun is in the Nix dev shell
 - **Crypto**: tweetnacl (Ed25519); **Storage**: better-sqlite3 (audit logs); **CLI**: Commander.js; **Policy**: YAML (`yaml` package); **Distribution**: npm (`ai-signet`)
 
 ## Project Structure
@@ -40,7 +40,7 @@ npm publish (0.1.0); OpenClaw / Cursor adapter improvements; LLM-based natural l
 
 ## Coding Conventions
 
-- Target Node.js >=20; do not depend on Bun-specific APIs
+- Target Node.js `20.x || 22.x || 23.x || 24.x || 25.x` at runtime and `^20.19.0 || ^22.12.0 || 24.x || 25.x` for build/test; do not depend on Bun-specific APIs
 - Tests: `vitest` (`npm test`)
 - Minimal dependencies: tweetnacl, better-sqlite3, commander, yaml
 - Error messages: English
