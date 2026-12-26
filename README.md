@@ -310,7 +310,7 @@ templates/        Preset policy files (node, python, general)
 
 ## Testing
 
-**307 tests across 17 suites**, CI runs Node 22.24.0 — including 23 adversarial security edge-case tests (see [Security model](#security-model)) and full coverage of crypto, policy matching, the evaluation engine, the vault, the audit chain, and every adapter.
+**307 tests across 17 suites**, run on Node 22.24.0 in CI — including 23 adversarial security edge-case tests (see [Security model](#security-model)) and full coverage of crypto, policy matching, the evaluation engine, the vault, the audit chain, and every adapter.
 
 ```bash
 npm test
