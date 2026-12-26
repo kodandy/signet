@@ -20,7 +20,7 @@ import {
 import { AuditLogger } from "./audit/logger";
 import { activate, deactivate, getVaultState, type VaultState } from "./vault/manager";
 import { generateClaudeCodeSettings } from "./adapters/claude-code";
-import { generateWrappers, generatePathSetup } from "./adapters/generic";
+import { generateWrappers, generatePathSetup, listUnwrappable, removeStaleWrappers } from "./adapters/generic";
 import { generateCursorSettings } from "./adapters/cursor";
 
 const SIGNET_DIR = join(homedir(), ".signet");
@@ -952,7 +952,26 @@ adaptCmd
 
     const config = parsePolicyFile(configPath);
     const binDir = join(SIGNET_DIR, "bin");
-    const wrapped = generateWrappers(config.scope, binDir);
+    let wrapped: string[];
+    try {
+      const stale = removeStaleWrappers(binDir);
+      if (stale.removed.length > 0) {
+        console.log(`Removed wrappers left by an earlier version: ${stale.removed.join(", ")}`);
+      }
+      for (const name of stale.unchecked) {
+        console.log(`Could not read ${join(binDir, name)}: if it is a signet wrapper from an earlier version, remove it by hand, or the other wrappers will not finish.`);
+      }
+      wrapped = generateWrappers(config.scope, binDir);
+    } catch (err) {
+      const code = (err as { code?: unknown }).code;
+      if (typeof code !== "string") throw err;
+      console.error(`Error: cannot write wrappers in ${binDir} (${code}).`);
+      process.exit(1);
+    }
+    const unwrappable = listUnwrappable(config.scope);
+    if (unwrappable.length > 0) {
+      console.log(`Not wrapped (the wrappers need these to run): ${unwrappable.join(", ")}`);
+    }
 
     if (wrapped.length === 0) {
       console.log("No shell rules to wrap.");
