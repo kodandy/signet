@@ -3,7 +3,7 @@
 **"Your agent doesn't need your keys. It needs a keyhole."**
 
 [![CI](https://github.com/kodandy/signet/actions/workflows/test.yml/badge.svg)](https://github.com/kodandy/signet/actions/workflows/test.yml)
-[![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](package.json)
+[![Node](https://img.shields.io/badge/node-20.x%20%7C%7C%2022.x%20%7C%7C%2023.x%20%7C%7C%2024.x%20%7C%7C%2025.x-brightgreen)](package.json)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Cryptographic authorization delegation layer for local AI agents.
@@ -64,6 +64,8 @@ Tamper-evident audit trail ([what that does and does not guarantee](#what-the-au
 ## Quick Start
 
 > **Note**: not yet published to npm — install from source for now.
+
+Requires Node.js `^20.19.0 || ^22.12.0 || 24.x || 25.x` to build and test from source (runtime dependencies support `20.x || 22.x || 23.x || 24.x || 25.x`).
 
 ```bash
 git clone https://github.com/kodandy/signet.git
@@ -308,7 +310,7 @@ templates/        Preset policy files (node, python, general)
 
 ## Testing
 
-**307 tests across 17 suites**, run on Node 20 and 22 in CI — including 23 adversarial security edge-case tests (see [Security model](#security-model)) and full coverage of crypto, policy matching, the evaluation engine, the vault, the audit chain, and every adapter.
+**307 tests across 17 suites**, CI runs Node 22.24.0 — including 23 adversarial security edge-case tests (see [Security model](#security-model)) and full coverage of crypto, policy matching, the evaluation engine, the vault, the audit chain, and every adapter.
 
 ```bash
 npm test
@@ -327,7 +329,7 @@ npm test
 
 ## Tech Stack
 
-- **Runtime**: Node.js ≥20 / Bun
+- **Runtime**: Node.js `20.x || 22.x || 23.x || 24.x || 25.x` (runtime dependencies); `^20.19.0 || ^22.12.0 || 24.x || 25.x` to build/test from source
 - **Crypto**: [tweetnacl](https://github.com/dchest/tweetnacl-js) (Ed25519) + Node `crypto` (AES-256-GCM)
 - **Storage**: [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) (audit logs)
 - **CLI**: [Commander.js](https://github.com/tj/commander.js)
@@ -346,6 +348,8 @@ We simplify for local use:
 - IdP federation → not needed (local only)
 
 ## Development
+
+Building and testing from source requires Node.js `^20.19.0 || ^22.12.0 || 24.x || 25.x`. CI runs Node 22.24.0.
 
 ```bash
 git clone https://github.com/kodandy/signet.git
