@@ -20,12 +20,12 @@
             gh
             jq
             direnv
-            bun
+            nodejs_22
             typescript
           ];
 
           shellHook = ''
-            echo "signet dev environment loaded (Bun $(bun --version))"
+            echo "signet dev environment loaded (Node.js $(node --version), npm $(npm --version))"
           '';
         };
       }
