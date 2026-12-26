@@ -42,10 +42,10 @@
     "node": "20.x || 22.x || 23.x || 24.x || 25.x"
   },
   "dependencies": {
-    "better-sqlite3": "^12.6.2",
+    "better-sqlite3": "^12.11.1",
     "commander": "^15.0.0",
     "tweetnacl": "^1.0.3",
-    "yaml": "^2.8.2"
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
