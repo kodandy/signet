@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-27
+
+### Changed
+
+- Release to verify publishing to npm with Trusted Publishing
+- README: install from npm (`npm install -g ai-signet`) in Quick Start, updated test counts, and npm publication marked done in Roadmap
+
 ## [0.1.1] - 2026-12-27
 
 ### Added
