@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Node.js requirement (`engines.node`) from `>=18` to `^22.12.0 || 23.x || 24.x || 25.x`, the range the runtime dependencies (commander 15) support
+- Node.js requirement (`engines.node`) from `>=18` to `^22.12.0 || 23.x || 24.x || 25.x`. The lower bound 22.12.0 is the `>=22.12.0` that commander 15 requires
 
 ### Security
 
