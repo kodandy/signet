@@ -36,7 +36,7 @@ test/          Tests per module
 
 ## Next Steps
 
-npm publish (0.1.0); OpenClaw / Cursor adapter improvements; LLM-based natural language → permission auto-generation; Slack/webhook approval flow; W3C DID/VC integration (multi-agent).
+npm publish (0.1.1); OpenClaw / Cursor adapter improvements; LLM-based natural language → permission auto-generation; Slack/webhook approval flow; W3C DID/VC integration (multi-agent).
 
 ## Coding Conventions
 
