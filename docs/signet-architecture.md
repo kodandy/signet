@@ -57,7 +57,7 @@ South et al. "Authenticated Delegation and Authorized AI Agents" (MIT, 2025) を
 
 | Layer | Choice | Rationale |
 |-------|--------|-----------|
-| Language | TypeScript (Bun) | Kazの主力。Bunで起動速度最適化 |
+| Language | TypeScript (Node.js) | Kazの主力。Node.jsで実行 |
 | Crypto | tweetnacl (Ed25519) | 軽量、依存ゼロ、npm最小 |
 | Policy | YAML → JSON Schema | 人間が読める、バリデーション容易 |
 | IPC | Unix Domain Socket | ローカル通信、ネットワーク不要 |
