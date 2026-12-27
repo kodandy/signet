@@ -1,6 +1,6 @@
 {
   "name": "ai-signet",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Cryptographic authorization delegation layer for local AI agents",
   "type": "module",
   "main": "dist/index.js",
@@ -53,6 +53,6 @@
     "esbuild": "^0.27.3",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "vitest": "^4.0.18"
+    "vitest": "^4.1.12"
   }
 }

@@ -30,7 +30,7 @@ const program = new Command();
 program
   .name("signet")
   .description("Cryptographic authorization delegation layer for local AI agents")
-  .version("0.1.0");
+  .version("0.1.1");
 
 // ─── signet init ───
 program

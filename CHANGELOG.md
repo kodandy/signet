@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-27
+
+### Added
+
+- `signet eval <target>`: evaluates a signed action request against a delegation token and records the decision in the audit log. Exits 0 when allowed, 1 when denied, 2 when it could not evaluate or could not record
+
+### Changed
+
+- Node.js requirement (`engines.node`) from `>=18` to `^22.12.0 || 23.x || 24.x || 25.x`. The lower bound 22.12.0 is the `>=22.12.0` that commander 15 requires
+
 ### Security
 
 - Generic PATH wrapper: a `PATH` entry beginning with `-` (a relative directory such as `-a` holding a file named like the wrapped command) made `exec` read the real command's path as options.
