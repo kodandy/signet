@@ -455,6 +455,9 @@ describe("generic wrapper (end to end)", () => {
       encoding: "utf-8",
       timeout,
     });
+    if ((r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
+      throw new Error(`Command timed out after ${timeout}ms: fakecmd ${JSON.stringify(args)}`);
+    }
     return { stdout: r.stdout ?? "", stderr: r.stderr ?? "", exitCode: r.status };
   }
 
@@ -730,6 +733,9 @@ describe("generic wrapper (end to end)", () => {
       env: childEnv as NodeJS.ProcessEnv,
       timeout,
     });
+    if ((r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
+      throw new Error(`Command timed out after ${timeout}ms: fakecmd ${shellWords}`);
+    }
     return {
       exitCode: r.status,
       stderrHex: (r.stderr ?? Buffer.alloc(0)).toString("hex"),
@@ -897,6 +903,9 @@ describe("generic wrapper (end to end)", () => {
       encoding: "utf-8",
       timeout,
     });
+    if ((r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
+      throw new Error(`Command timed out after ${timeout}ms: fakecmd ${JSON.stringify(args)}`);
+    }
     return { stdout: r.stdout ?? "", stderr: r.stderr ?? "", exitCode: r.status };
   }
 
