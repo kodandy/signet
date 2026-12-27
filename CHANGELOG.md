@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-27
+
+This release changes documentation only. There are no code changes.
+
+### Changed
+
+- README: signet is marked as frozen (maintenance-only). It receives security fixes and dependency updates only, and no new features will be added. The unfinished Roadmap items (LLM-based permission generation, OpenClaw adapter, Slack/webhook approval flow, W3C DID/VC integration) will not be implemented
+
+### Security
+
+- README: corrected security claims that do not hold when the agent runs as your OS user. Non-repudiation: `signet eval` reads your key and the agent keys from `~/.signet/`, so a process running as your user, including a prompt-injected agent, can forge requests, decisions, and delegation tokens. Credential isolation: the vault key is stored in `~/.signet/vault.key` without a passphrase, so such a process can decrypt the vault; the encryption protects the files at rest only. The audit log claim no longer says "independently verifiable"
+
 ## [0.1.2] - 2026-12-27
 
 ### Changed
