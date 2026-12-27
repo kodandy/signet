@@ -63,16 +63,10 @@ Tamper-evident audit trail ([what that does and does not guarantee](#what-the-au
 
 ## Quick Start
 
-> **Note**: not yet published to npm — install from source for now.
-
-Requires Node.js `^22.12.0 || 24.x || 25.x` to build and test from source (runtime dependencies support `^22.12.0 || 23.x || 24.x || 25.x`).
+Requires Node.js `^22.12.0 || 23.x || 24.x || 25.x`. To build from source instead, see [Development](#development).
 
 ```bash
-git clone https://github.com/kodandy/signet.git
-cd signet
-npm install
-npm run build
-npm link            # makes the `signet` CLI available globally
+npm install -g ai-signet   # installs the `signet` CLI
 
 # Try the interactive demo (no project setup needed)
 signet demo
@@ -326,7 +320,7 @@ templates/        Preset policy files (node, python, general)
 
 ## Testing
 
-**488 tests across 20 suites**, run on Node 22.24.0 in CI — including 23 adversarial security edge-case tests (see [Security model](#security-model)) and full coverage of crypto, policy matching, the evaluation engine, the vault, the audit chain, and every adapter.
+**492 tests across 21 suites**, run on Node 22.24.0 in CI — including 23 adversarial security edge-case tests (see [Security model](#security-model)) and full coverage of crypto, policy matching, the evaluation engine, the vault, the audit chain, and every adapter.
 
 ```bash
 npm test
@@ -372,7 +366,7 @@ git clone https://github.com/kodandy/signet.git
 cd signet
 npm install
 npm run build       # esbuild → dist/
-npm test            # vitest, 488 tests
+npm test            # vitest, 492 tests
 ```
 
 ## Roadmap
@@ -380,7 +374,7 @@ npm test            # vitest, 488 tests
 - [x] Core: crypto, policy, engine, audit
 - [x] UX: CLI, vault, adapters, templates
 - [x] Cursor adapter
-- [ ] npm publication (`ai-signet`)
+- [x] npm publication (`ai-signet`)
 - [ ] LLM-based natural language → structured permission auto-generation
 - [ ] OpenClaw adapter
 - [ ] Slack/webhook approval flow
